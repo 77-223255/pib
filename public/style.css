@@ -248,6 +248,40 @@ body {
   overflow-y: hidden;
 }
 
+/* ----- queued prompts ----- */
+
+#queued {
+  padding-bottom: 24px;
+}
+
+/* A prompt sent while the agent runs stays here, below the live answer,
+   until pi delivers it into the transcript. */
+.queued {
+  margin: 0.5em 0 0;
+  padding: 0.45em 0.85em;
+  background: var(--sel);
+  border-radius: 2px;
+  color: var(--dim);
+  font-size: 0.95em;
+  max-height: 14em;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--sel) transparent;
+}
+
+.queued-h {
+  margin-bottom: 0.1em;
+  color: var(--faint);
+  font-size: 0.78em;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.queued-t {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* ----- thinking, tools, notes ----- */
 
 .think {

@@ -5,6 +5,7 @@
   const $ = (id) => document.getElementById(id);
   const logEl = $("log");
   const transcript = $("transcript");
+  const queuedEl = $("queued");
   const input = $("input");
   const stopBtn = $("stop");
   const jumpBtn = $("jump");
@@ -41,6 +42,7 @@
     rate: 0,
     turn: null,
     pendingUsers: [],
+    pending: [],
     blocks: [],
     images: [],
     queued: 0,
@@ -812,6 +814,7 @@
     }
     transcript.appendChild(frag);
     S.messages.forEach((m, i) => paint(S.nodes[i], m, i === S.messages.length - 1));
+    renderQueued();
     pinBottom();
     updateJump();
   }
@@ -1136,10 +1139,34 @@
     renderAttachments();
     grow();
     updateCaret();
-    const optimistic = push({ role: "user", text, images: images.map((img) => img.url), optimistic: true });
-    S.pendingUsers.push(optimistic);
-    pinBottom();
+
+    // While the agent runs, a new prompt is queued by pi. Keep it out of the
+    // transcript (it is not part of the conversation yet) and pin it below the
+    // streaming answer until pi delivers it.
+    const isQueued = S.streaming && !S.dead;
+    let queued = null;
+    let optimistic = null;
+    if (isQueued) {
+      queued = { text, images: images.map((img) => img.url), awaiting: true };
+      S.pending.push(queued);
+      S.queued = S.pending.length;
+      renderQueued();
+      updateStatus();
+      pinBottom();
+    } else {
+      optimistic = push({ role: "user", text, images: images.map((img) => img.url), optimistic: true });
+      S.pendingUsers.push(optimistic);
+      pinBottom();
+    }
     const drop = () => {
+      if (queued) {
+        const i = S.pending.indexOf(queued);
+        if (i >= 0) S.pending.splice(i, 1);
+        S.queued = S.pending.length;
+        renderQueued();
+        updateStatus();
+        return;
+      }
       const i = S.pendingUsers.indexOf(optimistic);
       if (i >= 0) S.pendingUsers.splice(i, 1);
       optimistic.optimistic = false;
@@ -1157,11 +1184,47 @@
       } else if (data.disposition === "handled") {
         // Extension commands never emit a user message; do not leave this queued.
         drop();
+      } else if (queued) {
+        queued.awaiting = false;
       }
     } catch (err) {
       drop();
       push({ role: "note", tone: "err", text: `send failed: ${err.message || err}` });
     }
+  }
+
+  // Queued sends are shown below the running answer; pi moves each one into the
+  // transcript (message_start) when it is delivered.
+  function renderQueued() {
+    queuedEl.hidden = S.pending.length === 0;
+    if (!S.pending.length) {
+      queuedEl.innerHTML = "";
+      return;
+    }
+    queuedEl.innerHTML = S.pending
+      .map(
+        (q) =>
+          `<div class="queued">` +
+          `<div class="queued-h">queued</div>` +
+          `<div class="queued-t">${esc(q.text)}</div>` +
+          (q.images && q.images.length ? `<div class="msg-imgs">${imagesHtml(q.images)}</div>` : "") +
+          `</div>`,
+      )
+      .join("");
+  }
+
+  // pi's queue_update is authoritative; keep local sends that pi has not echoed yet.
+  function reconcileQueued(texts) {
+    const pool = S.pending.slice();
+    const next = [];
+    for (const text of texts) {
+      const i = pool.findIndex((q) => q.text === text);
+      next.push(i >= 0 ? pool.splice(i, 1)[0] : { text, images: [] });
+    }
+    for (const q of pool) if (q.awaiting) next.push(q);
+    S.pending = next;
+    S.queued = next.length;
+    renderQueued();
   }
 
   async function quitServer() {
@@ -1172,6 +1235,9 @@
     } catch {}
     source.close();
     S.streaming = false;
+    S.pending = [];
+    S.queued = 0;
+    renderQueued();
     input.disabled = true;
     input.blur();
     updateStatus();
@@ -1591,6 +1657,8 @@
     S.dead = false;
     S.turn = null;
     S.pendingUsers = [];
+    S.pending = [];
+    S.queued = Number(d.state?.pendingMessageCount) || 0;
     applyTheme(d.theme);
     S.messages = fromPiMessages(d.messages || []);
     contextFromMessages(d.messages || []);
@@ -1608,6 +1676,19 @@
     if (!message) return;
     if (message.role === "user") {
       const text = textOf(message.content);
+      const images = imagesOf(message.content);
+      // A queued prompt reaches the transcript only when pi delivers it.
+      // pi removes it from queue_update before message_start, so match by text
+      // instead of taking the first entry.
+      const idx = S.pending.findIndex((q) => q.text === text);
+      if (idx >= 0) {
+        const delivered = S.pending.splice(idx, 1)[0];
+        S.queued = S.pending.length;
+        renderQueued();
+        push({ role: "user", text, images: images.length ? images : delivered.images });
+        updateStatus();
+        return;
+      }
       // Slash commands and templates are expanded by pi: the event text differs
       // from what was typed. Keep the echoed prompt, matched in send order.
       let optimistic = S.pendingUsers.shift();
@@ -1616,7 +1697,7 @@
         optimistic.optimistic = false;
         return;
       }
-      push({ role: "user", text, images: imagesOf(message.content) });
+      push({ role: "user", text, images });
       return;
     }
     if (message.role === "custom") {
@@ -1760,6 +1841,8 @@
         S.streaming = false;
         S.turn = null;
         S.queued = 0;
+        S.pending = [];
+        renderQueued();
         const last = S.messages[S.messages.length - 1];
         if (last && last.role === "assistant") last.live = false;
         updateStatus();
@@ -1799,7 +1882,7 @@
         S.thinking = rec.level;
         return updateStatus();
       case "queue_update":
-        S.queued = (rec.steering ? rec.steering.length : 0) + (rec.followUp ? rec.followUp.length : 0);
+        reconcileQueued([...(rec.steering || []), ...(rec.followUp || [])]);
         return updateStatus();
       case "dead":
         S.dead = true;

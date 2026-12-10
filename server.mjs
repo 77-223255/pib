@@ -677,6 +677,7 @@ async function bootstrap(client) {
         thinkingLevel: s.thinkingLevel || null,
         isStreaming: streaming,
         sessionId: s.sessionId || null,
+        pendingMessageCount: s.pendingMessageCount || 0,
       },
       messages: (messages.success && messages.data?.messages) || [],
     });

@@ -56,6 +56,11 @@ Images can be pasted or dropped. They appear in the composer at their natural si
 cannot grow the composer without bound. The prompt stops growing at five lines and scrolls; a pasted
 block over 12 lines becomes a `▤ N lines` tag.
 
+While the agent runs, a new prompt is queued by pi (steering) instead of joining the transcript. It
+stays pinned below the live answer, labelled `queued`, and moves into the conversation only when pi
+delivers it; the `+N` in the status line counts what is waiting. Delivery order and batching are
+pi's own (one steering message at a time by default).
+
 `$...$` and `$$...$$` render with KaTeX. Code is highlighted with highlight.js. Every tool call is
 one block whose background shows its state (running, done, failed). Inside, tools get their own
 layout: bash (command and full output), read/write (highlighted source), edit (coloured diff),

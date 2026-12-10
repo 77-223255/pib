@@ -558,6 +558,11 @@ body {
   align-items: flex-start;
   gap: 8px;
   margin-top: 6px;
+  max-height: min(32vh, 340px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--sel) transparent;
 }
 
 #attachments[hidden] {
@@ -567,7 +572,7 @@ body {
 .attach-img {
   display: block;
   max-width: 100%;
-  max-height: 45vh;
+  max-height: min(28vh, 300px);
   width: auto;
   height: auto;
   border: 1px solid var(--sel);
@@ -579,6 +584,10 @@ body {
   flex-wrap: wrap;
   gap: 6px;
   margin-top: 4px;
+  max-height: 5.1em;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--sel) transparent;
 }
 
 #tags[hidden] {

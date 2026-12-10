@@ -51,9 +51,10 @@ In menus: `↑`/`↓` move, `Enter` select, `Esc` close, `Tab` completes a slash
 
 ## Input
 
-Images can be pasted or dropped. They appear in the composer at their natural size (scaled down only
-when wider than the page or taller than 45vh) and are sent with the message. The prompt stops
-growing at five lines and scrolls; a pasted block over 12 lines becomes a `▤ N lines` tag.
+Images can be pasted or dropped. They appear in the composer at their natural size, capped at
+`min(28vh, 300px)`; the attachment area is capped at `min(32vh, 340px)` and scrolls, so many images
+cannot grow the composer without bound. The prompt stops growing at five lines and scrolls; a pasted
+block over 12 lines becomes a `▤ N lines` tag.
 
 `$...$` and `$$...$$` render with KaTeX. Code is highlighted with highlight.js. Tool calls get
 dedicated views: bash (command, output, exit code), edit (coloured diff), write/read (highlighted),

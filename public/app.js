@@ -96,17 +96,23 @@
       .join("");
   }
 
-  function clip(text, max) {
-    const s = String(text ?? "");
-    return s.length > max ? s.slice(0, max) + " …" : s;
+  // Tool output is always complete; boxes scroll instead of dropping lines.
+  function outText(text) {
+    return stripAnsi(text).replace(/\r\n?/g, "\n").replace(/\s+$/, "");
   }
 
-  function clipLines(text, maxLines) {
-    const s = stripAnsi(text).replace(/\s+$/, "");
-    const lines = s.split("\n");
-    const shown = lines.slice(0, maxLines).join("\n");
-    const more = lines.length > maxLines ? `\n… +${lines.length - maxLines} lines` : "";
-    return clip(shown, 1800) + more;
+  function lineCount(text) {
+    return text ? text.split("\n").length : 0;
+  }
+
+  // pi appends a footer naming the full-output file; the box header already shows it.
+  function stripTruncationFooter(text, details) {
+    const truncation = details && details.truncation;
+    const marker = details && (details.fullOutputPath || details.fullOutputError);
+    if (!truncation || !truncation.truncated || !marker || !text.endsWith("]")) return text;
+    const start = text.lastIndexOf("\n\n[");
+    if (start === -1 || !text.slice(start).includes(marker)) return text;
+    return text.slice(0, start).replace(/\s+$/, "");
   }
 
   function oneLine(s, max) {
@@ -229,9 +235,10 @@
           id: b.id,
           name: b.name || "",
           args: b.arguments || {},
-          output: r ? textOf(r.content) : "",
-          images: r ? imagesOf(r.content) : [],
+          output: r ? r.output || "" : "",
+          images: r ? r.images || [] : [],
           details: r ? r.details : undefined,
+          durationMs: r ? r.durationMs : undefined,
           isError: Boolean(r && r.isError),
         });
       }
@@ -241,7 +248,17 @@
 
   function fromPiMessages(messages) {
     const results = new Map();
-    for (const m of messages) if (m && m.role === "toolResult") results.set(m.toolCallId, m);
+    for (const m of messages) {
+      if (m && m.role === "toolResult") {
+        results.set(m.toolCallId, {
+          output: textOf(m.content),
+          images: imagesOf(m.content),
+          details: m.details,
+          durationMs: m.durationMs,
+          isError: m.isError,
+        });
+      }
+    }
     const used = new Set();
     const out = [];
     for (const m of messages) {
@@ -306,7 +323,13 @@
       if (m.role !== "assistant" || !m.blocks) continue;
       for (const b of m.blocks) {
         if (b.kind === "tool" && b.id && (b.output || b.isError)) {
-          map.set(b.id, { content: [{ type: "text", text: b.output }], isError: b.isError });
+          map.set(b.id, {
+            output: b.output,
+            images: b.images,
+            details: b.details,
+            durationMs: b.durationMs,
+            isError: b.isError,
+          });
         }
       }
     }
@@ -457,12 +480,29 @@
 
   function toolTarget(name, args) {
     if (!args || typeof args !== "object") return "";
-    if (name === "bash" && typeof args.command === "string") return oneLine(args.command, 120);
+    if (name === "bash" && typeof args.command === "string") return oneLine(args.command, 200);
+    if (name === "codemode") return "";
+    if (name === "subagent") {
+      return oneLine([args.agent, args.task].filter(Boolean).join(" · "), 180);
+    }
+    if (name === "read" && typeof (args.path || args.file_path) === "string") {
+      return oneLine(args.path || args.file_path, 140) + readRange(args);
+    }
     for (const k of ["path", "file_path", "filePath", "pattern", "url", "query", "description", "prompt", "name"]) {
-      if (typeof args[k] === "string" && args[k].trim()) return oneLine(args[k], 110);
+      if (typeof args[k] === "string" && args[k].trim()) return oneLine(args[k], 140);
     }
     const s = JSON.stringify(args);
-    return s && s !== "{}" ? oneLine(s, 90) : "";
+    return s && s !== "{}" ? oneLine(s, 120) : "";
+  }
+
+  function readRange(args) {
+    if (!args) return "";
+    const offset = Number(args.offset);
+    const limit = Number(args.limit);
+    if (!Number.isFinite(offset) && !Number.isFinite(limit)) return "";
+    const start = Number.isFinite(offset) ? offset : 1;
+    const end = Number.isFinite(limit) ? start + limit - 1 : start;
+    return start === end ? `:${start}` : `:${start}-${end}`;
   }
 
   const EXT_LANG = {
@@ -516,22 +556,27 @@
   }
 
   function diffHtml(lines) {
-    if (!lines) return "";
-    let shown = lines;
-    let tail = "";
-    if (lines.length > 160) {
-      shown = lines.slice(0, 160);
-      tail = `<div class="tool-meta">… +${lines.length - 160} lines</div>`;
-    }
-    const body = shown
+    if (!lines || !lines.length) return "";
+    const body = lines
       .map((l) => `<span class="d-${l.t === "+" ? "add" : l.t === "-" ? "del" : "ctx"}">${esc(l.t + l.s)}</span>`)
       .join("\n");
-    return `<pre class="diff">${body}</pre>${tail}`;
+    return `<pre class="diff">${body}</pre>`;
   }
 
-  function outputHtml(b, maxLines) {
-    if (!b.output) return "";
-    return `<pre class="tool-o">${esc(clipLines(b.output, maxLines || 18))}</pre>`;
+  function codeHtml(text, lang) {
+    const s = outText(text);
+    if (!s) return "";
+    const cls = lang ? ` class="language-${lang}"` : "";
+    return `<pre class="tool-code"><code${cls}>${esc(s)}</code></pre>`;
+  }
+
+  function outputHtml(b) {
+    const text = b.output ? stripTruncationFooter(outText(b.output), b.details) : "";
+    return text ? `<pre class="tool-o">${esc(text)}</pre>` : "";
+  }
+
+  function outputLines(b) {
+    return lineCount(b.output ? stripTruncationFooter(outText(b.output), b.details) : "");
   }
 
   function toolMeta(b) {
@@ -541,26 +586,36 @@
       const d = b.durationMs >= 1000 ? (b.durationMs / 1000).toFixed(1) + "s" : Math.round(b.durationMs) + "ms";
       out += `<span class="dur">${d}</span>`;
     }
-    const exit = b.details && typeof b.details.exitCode === "number" ? b.details.exitCode : null;
-    if (exit != null && exit !== 0) out += `<span class="exit">exit ${exit}</span>`;
-    if (b.details && b.details.truncated && b.details.fullOutputPath) {
-      out += `<span class="dur">full: ${esc(b.details.fullOutputPath)}</span>`;
+    const lines = outputLines(b);
+    if (lines > 1) out += `<span class="lines">${lines} lines</span>`;
+    return out ? `<span class="meta">${out}</span>` : "";
+  }
+
+  function toolWarnings(b) {
+    const details = b.details || {};
+    const t = details.truncation;
+    const parts = [];
+    if (t && t.truncated) {
+      parts.push(
+        t.outputLines != null && t.totalLines != null && t.outputLines < t.totalLines
+          ? `truncated: showing ${t.outputLines} of ${t.totalLines} lines`
+          : "truncated",
+      );
     }
-    return out;
+    if (details.fullOutputPath) parts.push(`full output: ${details.fullOutputPath}`);
+    else if (details.fullOutputError) parts.push(`full output not saved: ${details.fullOutputError}`);
+    return parts.length ? `<div class="tool-warn">${parts.map(esc).join(" · ")}</div>` : "";
   }
 
   function diffTextHtml(text) {
-    const lines = String(text).replace(/\s+$/, "").split("\n");
-    const shown = lines.slice(0, 200);
-    const body = shown
-      .map((line) => {
+    const lines = outText(text).split("\n");
+    return diffHtml(
+      lines.map((line) => {
         const ch = line[0];
-        const cls = ch === "+" ? "add" : ch === "-" ? "del" : "ctx";
-        return `<span class="d-${cls}">${esc(line)}</span>`;
-      })
-      .join("\n");
-    const tail = lines.length > 200 ? `<div class="tool-meta">… +${lines.length - 200} lines</div>` : "";
-    return `<pre class="diff">${body}</pre>${tail}`;
+        if (ch === "+" || ch === "-") return { t: ch, s: line.slice(1) };
+        return { t: " ", s: line };
+      }),
+    );
   }
 
   function editBody(args, b) {
@@ -568,29 +623,23 @@
     if (b.details && typeof b.details.diff === "string" && b.details.diff.trim()) {
       out += diffTextHtml(b.details.diff);
     } else if (args && Array.isArray(args.edits)) {
-      for (const e of args.edits) {
-        const lines = lineDiff(e.oldText, e.newText);
-        if (lines) out += diffHtml(lines);
-      }
+      for (const e of args.edits) out += diffHtml(lineDiff(e.oldText, e.newText));
     } else if (args && args.oldText != null && args.newText != null) {
-      const lines = lineDiff(args.oldText, args.newText);
-      if (lines) out += diffHtml(lines);
+      out += diffHtml(lineDiff(args.oldText, args.newText));
     }
-    if (b.isError) out += outputHtml(b, 14);
+    if (b.isError) out += outputHtml(b);
     return out;
   }
 
   function writeBody(args, b) {
-    const content = args && typeof args.content === "string" ? args.content : "";
-    let out = "";
-    if (content) {
-      const lang = langFor(args.path);
-      const cls = lang ? ` class="language-${lang}"` : "";
-      out += `<pre class="tool-code"><code${cls}>${esc(clipLines(content, 24))}</code></pre>`;
-    }
-    if (b.isError) out += outputHtml(b, 14);
+    let out = codeHtml(args && args.content, langFor(args && args.path));
+    if (b.isError) out += outputHtml(b);
     return out;
   }
+
+  // Dedicated layouts per tool, like pi's terminal tool blocks; anything else falls
+  // back to a JSON argument block plus its output.
+  const PLAIN_OUTPUT = new Set(["bash", "powershell", "grep", "find", "ls", "web_fetch", "web_search", "tool_search"]);
 
   function toolHtml(b) {
     const name = b.name || "tool";
@@ -599,19 +648,24 @@
     let body;
     if (name === "edit") body = editBody(args, b);
     else if (name === "write") body = writeBody(args, b);
-    else if (name === "read" && b.output) {
-      const lang = langFor(args.path);
-      body = lang
-        ? `<pre class="tool-code"><code class="language-${lang}">${esc(clipLines(b.output, 24))}</code></pre>`
-        : outputHtml(b, 24);
-    } else body = outputHtml(b, name === "read" ? 24 : 16);
+    else if (name === "read") body = codeHtml(b.output, langFor(args.path || args.file_path)) || outputHtml(b);
+    else if (name === "codemode" && typeof args.code === "string") {
+      body = codeHtml(args.code, "javascript") + outputHtml(b);
+    } else if (PLAIN_OUTPUT.has(name)) body = outputHtml(b);
+    else {
+      const argText = args && Object.keys(args).length ? JSON.stringify(args, null, 2) : "";
+      const argsBlock = argText && argText !== "{}" ? `<pre class="tool-code tool-args">${esc(argText)}</pre>` : "";
+      body = argsBlock + outputHtml(b);
+    }
+    const state = b.running ? " running" : b.isError ? " err" : " ok";
     return (
-      `<div class="tool${b.isError ? " err" : ""}${b.running ? " running" : ""}">` +
-      `<div class="tool-h"><span class="mark">▸</span> <span class="name">${esc(name)}</span>` +
-      (target ? ` <span class="args">${esc(target)}</span>` : "") +
+      `<div class="tool${state}">` +
+      `<div class="tool-h"><span class="name">${esc(name)}</span>` +
+      (target ? `<span class="args">${esc(target)}</span>` : "") +
       toolMeta(b) +
       `</div>` +
       body +
+      toolWarnings(b) +
       (b.images && b.images.length ? `<div class="tool-imgs">${imagesHtml(b.images)}</div>` : "") +
       `</div>`
     );
@@ -619,15 +673,20 @@
 
   function bashHtml(m) {
     const exit = typeof m.exitCode === "number" ? m.exitCode : null;
+    const text = outText(m.output || "");
+    const lines = lineCount(text);
+    const state = m.cancelled || (exit != null && exit !== 0) ? " err" : " ok";
     return (
-      `<div class="tool${exit ? " err" : ""}">` +
-      `<div class="tool-h"><span class="mark">$</span> <span class="name">shell</span>` +
-      (m.command ? ` <span class="args">${esc(oneLine(m.command, 120))}</span>` : "") +
+      `<div class="tool${state}">` +
+      `<div class="tool-h"><span class="name">shell</span>` +
+      (m.command ? `<span class="args">${esc(oneLine(m.command, 200))}</span>` : "") +
+      `<span class="meta">` +
       (exit != null && exit !== 0 ? `<span class="exit">exit ${exit}</span>` : "") +
       (m.cancelled ? `<span class="exit">cancelled</span>` : "") +
-      `</div>` +
-      (m.output ? `<pre class="tool-o">${esc(clipLines(m.output, 18))}</pre>` : "") +
-      (m.truncated ? `<div class="tool-meta">output truncated</div>` : "") +
+      (lines > 1 ? `<span class="lines">${lines} lines</span>` : "") +
+      `</span></div>` +
+      (text ? `<pre class="tool-o">${esc(text)}</pre>` : "") +
+      (m.truncated ? `<div class="tool-warn">truncated</div>` : "") +
       `</div>`
     );
   }

@@ -56,9 +56,12 @@ Images can be pasted or dropped. They appear in the composer at their natural si
 cannot grow the composer without bound. The prompt stops growing at five lines and scrolls; a pasted
 block over 12 lines becomes a `▤ N lines` tag.
 
-`$...$` and `$$...$$` render with KaTeX. Code is highlighted with highlight.js. Tool calls get
-dedicated views: bash (command, output, exit code), edit (coloured diff), write/read (highlighted),
-with images, durations and errors from tool results.
+`$...$` and `$$...$$` render with KaTeX. Code is highlighted with highlight.js. Every tool call is
+one block whose background shows its state (running, done, failed). Inside, tools get their own
+layout: bash (command and full output), read/write (highlighted source), edit (coloured diff),
+codemode (highlighted script); other tools show their arguments and output. Output is never cut:
+long output scrolls inside the block, and pi's truncation note still names the full-output file.
+Images, durations and errors from tool results are shown in the same block.
 
 ## Notes
 

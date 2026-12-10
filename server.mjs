@@ -186,7 +186,52 @@ function onRecord(rec) {
   }
   if (rec.type === "agent_start") streaming = true;
   if (rec.type === "agent_settled") streaming = false;
+  trackReplay(rec);
   broadcast(rec);
+}
+
+// Events after the last persisted message, replayed to a page that reconnects
+// mid-run: the assistant message currently streaming, or the running tool.
+// Deltas are merged so a long stream stays small.
+let replay = [];
+
+function trackReplay(rec) {
+  const t = rec.type;
+  if (t === "message_start") {
+    if (rec.message && rec.message.role === "assistant") replay = [rec];
+    return;
+  }
+  if (t === "message_end") {
+    if (rec.message && rec.message.role === "assistant") replay = [];
+    return;
+  }
+  if (t === "tool_execution_start") {
+    replay = [rec];
+    return;
+  }
+  if (t === "tool_execution_update") {
+    // Only the latest partial result matters.
+    const i = replay.findIndex((e) => e.type === "tool_execution_update" && e.toolCallId === rec.toolCallId);
+    if (i >= 0) replay[i] = rec;
+    else replay.push(rec);
+    return;
+  }
+  if (t === "tool_execution_end" || t === "agent_start" || t === "agent_settled") {
+    replay = [];
+    return;
+  }
+  if (!replay.length) return;
+  const e = rec.assistantMessageEvent;
+  if (t === "message_update" && e && (e.type === "text_delta" || e.type === "thinking_delta")) {
+    const prev = replay[replay.length - 1];
+    const pe = prev.type === "message_update" ? prev.assistantMessageEvent : null;
+    if (pe && pe.type === e.type && pe.contentIndex === e.contentIndex) {
+      pe.delta = (pe.delta || "") + (e.delta || "");
+      prev.usage = rec.usage || prev.usage;
+      return;
+    }
+  }
+  replay.push(rec);
 }
 
 // Strict JSONL framing on LF only (see pi docs: readline splits on U+2028).
@@ -651,8 +696,17 @@ async function handleSend(req, res) {
 
 async function handleStop(req, res) {
   try {
+    // pi's interactive Esc behavior: pull queued messages out of the queue
+    // before aborting, so the client can put them back in the editor.
+    let cleared = [];
+    try {
+      const q = await rpc({ type: "clear_queue" }, 10000);
+      if (q.success && q.data) {
+        cleared = [...(q.data.steering || []), ...(q.data.followUp || [])];
+      }
+    } catch {}
     const result = await rpc({ type: "abort" }, 10000);
-    return json(res, 200, { ok: true, aborted: result.success });
+    return json(res, 200, { ok: true, aborted: result.success, cleared });
   } catch (e) {
     return json(res, 500, { ok: false, error: String(e.message || e) });
   }
@@ -681,6 +735,7 @@ async function bootstrap(client) {
       },
       messages: (messages.success && messages.data?.messages) || [],
     });
+    if (replay.length) client.send({ type: "replay", events: replay.slice() });
   } catch (e) {
     client.send({
       type: "hello",

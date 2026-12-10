@@ -204,6 +204,13 @@
       html(token) {
         return esc(token.text ?? token.raw ?? "");
       },
+      // A click on a link must not navigate the chat away; open it in a tab.
+      link(token) {
+        const text = this.parser.parseInline(token.tokens);
+        const href = esc(token.href || "");
+        const title = token.title ? ` title="${esc(token.title)}"` : "";
+        return `<a href="${href}"${title} target="_blank" rel="noopener noreferrer">${text}</a>`;
+      },
     },
     extensions: [mathBlock, mathInline],
   });
@@ -1266,8 +1273,28 @@
   async function stop() {
     if (!S.streaming) return;
     try {
-      await fetch("/api/stop", { method: "POST" });
+      const res = await fetch("/api/stop", { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      // Esc in pi pulls the queued prompts back into the editor instead of
+      // letting them run after the abort.
+      const cleared = Array.isArray(data.cleared) ? data.cleared : [];
+      // Only restore what pi still had queued, plus sends it has not echoed yet.
+      for (const q of S.pending) if (q.awaiting && !cleared.includes(q.text)) cleared.push(q.text);
+      if (cleared.length) restoreToEditor(cleared);
+      S.pending = [];
+      S.queued = 0;
+      renderQueued();
+      updateStatus();
     } catch {}
+  }
+
+  function restoreToEditor(texts) {
+    const queued = texts.filter((t) => t && t.trim()).join("\n\n");
+    if (!queued) return;
+    input.value = [queued, input.value].filter((t) => t && t.trim()).join("\n\n");
+    grow();
+    input.focus({ preventScroll: true });
+    updateCaret();
   }
 
   async function newSession() {
@@ -1854,6 +1881,11 @@
     switch (rec.type) {
       case "hello":
         return onHello(rec);
+      case "replay":
+        // Events missed while the page was reloading mid-run: rebuild the
+        // streaming assistant message or the running tool.
+        for (const e of rec.events || []) handle(e);
+        return;
       case "theme":
         return applyTheme(rec.theme);
       case "agent_start":

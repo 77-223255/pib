@@ -32,7 +32,7 @@ again opens the existing page instead of starting a second server or tab.
 | --- | --- |
 | send, or steer while running | `Enter` |
 | newline | `Shift`+`Enter` |
-| stop | `Esc` or `■` |
+| stop, and pull queued prompts back into the editor | `Esc` or `■` |
 | jump to the newest message when scrolled up | click `↓ latest` |
 | remove the last image or text tag | `Backspace` on an empty prompt |
 
@@ -59,7 +59,8 @@ block over 12 lines becomes a `▤ N lines` tag.
 While the agent runs, a new prompt is queued by pi (steering) instead of joining the transcript. It
 stays pinned below the live answer, labelled `queued`, and moves into the conversation only when pi
 delivers it; the `+N` in the status line counts what is waiting. Delivery order and batching are
-pi's own (one steering message at a time by default).
+pi's own (one steering message at a time by default). Stopping (Esc / ■) clears the queue and puts
+its text back in the editor, so an interrupted queue does not start another run.
 
 `$...$` and `$$...$$` render with KaTeX. Code is highlighted with highlight.js. Every tool call is
 one block whose background shows its state (running, done, failed). Inside, tools get their own
@@ -71,7 +72,9 @@ Images, durations and errors from tool results are shown in the same block.
 ## Notes
 
 - The server spawns `pi --mode rpc` and streams the JSONL event stream over SSE; prompts and aborts
-  go back over HTTP. One page, one session, one child process.
+  go back over HTTP. One page, one session, one child process. Reloading mid-run replays the
+  events since the last save, so the streaming answer and the running tool come back.
+- Markdown links open in a new tab; the chat itself never navigates away.
 - Sessions are pi's own, under `~/.pi/agent/sessions`.
 - Theme colors come from the current Omarchy theme (`colors.toml`); the font from `omarchy font
   current`. Context usage is grey, and red above 70% of the window.

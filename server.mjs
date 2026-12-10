@@ -3,7 +3,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { readFileSync, watch } from "node:fs";
-import { open, readFile, readdir, stat, unlink } from "node:fs/promises";
+import { open, readFile, readdir, realpath, stat, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -615,6 +615,41 @@ const MIME = {
   ".map": "application/json",
 };
 
+const MEDIA_TYPES = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+};
+const MEDIA_ROOTS = [homedir(), "/tmp"].map((root) => path.resolve(root));
+
+// Serve a local image referenced from a reply, so `![alt](/path/to.png)`
+// renders instead of 404. Only image files under the home directory or /tmp.
+async function serveMedia(res, url) {
+  const raw = url.searchParams.get("path") || "";
+  if (!raw) return false;
+  let file;
+  try {
+    file = await realpath(path.resolve(raw));
+  } catch {
+    return false;
+  }
+  if (!MEDIA_ROOTS.some((root) => file === root || file.startsWith(root + path.sep))) return false;
+  const type = MEDIA_TYPES[path.extname(file).toLowerCase()];
+  if (!type) return false;
+  try {
+    const st = await stat(file);
+    if (!st.isFile() || st.size > 24 * 1024 * 1024) return false;
+    const body = await readFile(file);
+    res.writeHead(200, { "content-type": type, "content-length": body.length, "cache-control": "no-store" });
+    res.end(body);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function serveStatic(res, pathname) {
   const rel = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
   const file = path.resolve(PUBLIC_DIR, rel);
@@ -888,6 +923,13 @@ const server = createServer(async (req, res) => {
     if (!sameOrigin(req)) return json(res, 403, { ok: false, error: "origin not allowed" });
     json(res, 200, { ok: true });
     setTimeout(() => shutdown(0), 150);
+    return;
+  }
+
+  if (req.method === "GET" && url.pathname === "/api/media") {
+    if (await serveMedia(res, url)) return;
+    res.writeHead(404, { "content-type": "text/plain", "cache-control": "no-store" });
+    res.end("not found");
     return;
   }
 

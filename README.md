@@ -92,6 +92,8 @@ Images, durations and errors from tool results are shown in the same block.
   go back over HTTP. One page, one session, one child process. Reloading mid-run replays the
   events since the last save, so the streaming answer and the running tool come back.
 - Markdown links open in a new tab; the chat itself never navigates away.
+- A reply can show a local image with `![alt](/absolute/path.png)`; pib serves image files under your
+  home directory or `/tmp` through `/api/media`. Data URLs work too.
 - Sessions are pi's own, under `~/.pi/agent/sessions`.
 - Theme colors come from the current Omarchy theme (`colors.toml`); the font from `omarchy font
   current`. Context usage is grey, and red above 70% of the window.

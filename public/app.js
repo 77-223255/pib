@@ -204,6 +204,16 @@
       html(token) {
         return esc(token.text ?? token.raw ?? "");
       },
+      // Absolute local image paths load through /api/media, so a reply can
+      // show a file the agent just wrote.
+      image(token) {
+        let src = token.href || "";
+        if (src.startsWith("file://")) src = src.slice("file://".length);
+        if (/^\/(home|tmp)\//.test(src)) src = "/api/media?path=" + encodeURIComponent(src);
+        const alt = esc(token.text || "");
+        const title = token.title ? ` title="${esc(token.title)}"` : "";
+        return `<img src="${esc(src)}" alt="${alt}"${title}>`;
+      },
       // A click on a link must not navigate the chat away; open it in a tab.
       link(token) {
         const text = this.parser.parseInline(token.tokens);

@@ -9,15 +9,9 @@
   --syn-peach: #ffa657;
   --syn-yellow: #ffd166;
   --syn-red: #ff7b72;
-  --syn-pink: #ff9bce;
-  --syn-lavender: #bc8cff;
   --syn-text: #e6edf3;
   --syn-subtext: #c9d1d9;
   --syn-overlay: #9198a1;
-  /* 96ch up to 1200px wide; from there the column grows with the window and
-     keeps a constant ~98px gutter on each side instead of staying a narrow
-     strip in the middle of a fullscreen window. */
-  --measure: 100%;
 }
 
 * {
@@ -51,7 +45,6 @@ body {
 
 .wrap {
   width: 100%;
-  max-width: var(--measure);
   margin: 0 auto;
   padding: 0 var(--pad);
 }
@@ -301,6 +294,10 @@ body {
   padding: 0.4em 0.8em 0.5em;
   background: color-mix(in srgb, var(--fg) 6%, var(--bg));
   border-radius: 2px;
+}
+
+.tool.running {
+  background: color-mix(in srgb, var(--fg) 10%, var(--bg));
 }
 
 .tool.ok {
@@ -653,12 +650,6 @@ body {
   100% { color: #ff5f56; }
 }
 
-#status-right .cwd {
-  color: var(--faint);
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 #attachments {
   display: flex;
   flex-direction: column;
@@ -749,14 +740,6 @@ body {
   line-height: inherit;
 }
 
-
-.sigil {
-  flex: 0 0 auto;
-  color: var(--accent);
-  user-select: none;
-  line-height: 1.6;
-}
-
 #input {
   flex: 1 1 auto;
   min-height: 1.6em;
@@ -773,10 +756,6 @@ body {
   resize: none;
   overflow-y: auto;
   scrollbar-width: thin;
-}
-
-#input::placeholder {
-  color: var(--faint);
 }
 
 #stop {
@@ -844,7 +823,6 @@ body {
   display: flex;
   flex-direction: column;
   width: 100%;
-  max-width: var(--measure);
   max-height: min(38vh, 320px);
   overflow: hidden;
   border: 1px solid var(--sel);
@@ -880,11 +858,6 @@ body {
   color: var(--accent);
 }
 
-.slash-row.empty {
-  padding: 10px 12px;
-  color: var(--faint);
-}
-
 /* ----- pickers (/model, /thinking) ----- */
 
 #picker {
@@ -907,7 +880,6 @@ body {
   display: flex;
   flex-direction: column;
   width: 100%;
-  max-width: var(--measure);
   max-height: min(48vh, 420px);
   overflow: hidden;
   border: 1px solid var(--sel);
@@ -1026,7 +998,6 @@ body {
   display: flex;
   flex-direction: column;
   width: 100%;
-  max-width: var(--measure);
   max-height: min(48vh, 420px);
   overflow: hidden;
   border: 1px solid var(--sel);
@@ -1072,11 +1043,6 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
   color: var(--fg);
-}
-
-.resume-row .del {
-  flex: 0 0 auto;
-  color: var(--red);
 }
 
 .resume-row.sel {

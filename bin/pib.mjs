@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // pib — open the pib web page, or stop it. That is the whole CLI.
 import { spawn } from "node:child_process";
-import { mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -65,13 +65,15 @@ async function open() {
   const url = `http://127.0.0.1:${port}`;
   const deadline = Date.now() + 20000;
   while (Date.now() < deadline) {
-    if (await healthy(port)) {
+    const h = await healthBody(port);
+    // Only adopt the child we started: another pib may own this port.
+    if (h && h.pid === child.pid) {
       const startedAt = new Date().toISOString();
       writeFileSync(RECORD, JSON.stringify({ pid: child.pid, port, url, cwd, startedAt }));
       console.log(`pib: ${url}  (${cwd})`);
       await sleep(1500);
-      const h = await healthBody(port);
-      if (h && h.viewers > 0) {
+      const after = await healthBody(port);
+      if (after && after.viewers > 0) {
         console.log("     already open in a browser tab");
         return;
       }
@@ -84,6 +86,9 @@ async function open() {
 
   console.error("pib: server did not start. Last log lines:");
   console.error(tailLog());
+  try {
+    child.kill();
+  } catch {}
   process.exit(1);
 }
 
@@ -109,6 +114,12 @@ async function stop() {
   while (Date.now() < deadline) {
     if (!(await healthy(record.port))) break;
     await sleep(120);
+  }
+  // Still alive after the grace period: force it down before dropping the record.
+  if (isRunning(record.pid)) {
+    try {
+      process.kill(record.pid, "SIGKILL");
+    } catch {}
   }
   rmSync(RECORD, { force: true });
   console.log(`pib: stopped ${record.url}  (${record.cwd})`);
@@ -144,6 +155,15 @@ async function alive(record) {
   return Boolean(body && body.pid === record.pid);
 }
 
+function isRunning(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e.code === "EPERM";
+  }
+}
+
 function freePort(start) {
   return new Promise((resolve, reject) => {
     let port = start;
@@ -167,15 +187,29 @@ function freePort(start) {
 function openBrowser(url) {
   if (NO_OPEN) return;
   try {
-    spawn("xdg-open", [url], { detached: true, stdio: "ignore" }).unref();
+    spawn("xdg-open", [url], { detached: true, stdio: "ignore" })
+      .on("error", () => {})
+      .unref();
   } catch {}
 }
 
 function tailLog() {
+  let fd;
   try {
-    return readFileSync(LOG, "utf8").trim().split("\n").slice(-12).join("\n");
+    fd = openSync(LOG, "r");
+    const size = fstatSync(fd).size;
+    const start = Math.max(0, size - 8192);
+    const buf = Buffer.alloc(size - start);
+    const bytes = readSync(fd, buf, 0, buf.length, start);
+    return buf.subarray(0, bytes).toString("utf8").trim().split("\n").slice(-12).join("\n");
   } catch {
     return "(no log)";
+  } finally {
+    if (fd !== undefined) {
+      try {
+        closeSync(fd);
+      } catch {}
+    }
   }
 }
 

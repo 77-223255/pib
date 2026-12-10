@@ -2,7 +2,7 @@
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
-import { readFileSync, watch } from "node:fs";
+import { readFileSync, statSync, truncateSync, watch } from "node:fs";
 import { open, readFile, readdir, realpath, stat, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -22,6 +22,9 @@ const PORT = Number(opt("--port", process.env.PIB_PORT || 4780));
 const HOST = "127.0.0.1";
 const PI = process.env.PIB_PI || "pi";
 const SESSION_DIR = process.env.PI_CODING_AGENT_SESSION_DIR || path.join(homedir(), ".pi/agent/sessions");
+// Same log file the CLI opens for the server's stdout/stderr.
+const LOG_FILE = path.join(process.env.XDG_CACHE_HOME || path.join(homedir(), ".cache"), "pib", "pib.log");
+const LOG_LIMIT = 1024 * 1024;
 const INSTANCE = randomUUID();
 let currentSessionId = null;
 
@@ -99,7 +102,12 @@ try {
 
 const clients = new Set();
 
+let eventSeq = 0;
+
 function broadcast(payload) {
+  // Records from onRecord already carry a seq; locally generated payloads get
+  // theirs here, so every broadcast can be ordered against the replay journal.
+  if (payload.seq == null) payload.seq = ++eventSeq;
   for (const c of clients) {
     if (c.booting) c.queue.push(payload);
     else c.send(payload);
@@ -121,9 +129,19 @@ const pi = spawn(PI, piArgs, {
   stdio: ["pipe", "pipe", "pipe"],
 });
 
+// A dead pi turns later writes into async EPIPE errors; without these
+// listeners node would treat them as uncaught exceptions.
+pi.stdin.on("error", () => {});
+pi.stdout.on("error", () => {});
+pi.stderr.on("error", () => {});
+
 pi.on("error", (err) => {
   piDead = true;
-  for (const c of clients) c.send({ type: "dead", code: null, error: String(err.message || err) });
+  streaming = false;
+  const reason = String(err.message || err);
+  for (const [, p] of pending) p.reject(new Error(reason));
+  pending = new Map();
+  for (const c of clients) c.send({ type: "dead", code: null, error: reason });
 });
 
 let pending = new Map();
@@ -186,6 +204,7 @@ function onRecord(rec) {
   }
   if (rec.type === "agent_start") streaming = true;
   if (rec.type === "agent_settled") streaming = false;
+  rec.seq = ++eventSeq;
   trackReplay(rec);
   broadcast(rec);
 }
@@ -228,6 +247,8 @@ function trackReplay(rec) {
     if (pe && pe.type === e.type && pe.contentIndex === e.contentIndex) {
       pe.delta = (pe.delta || "") + (e.delta || "");
       prev.usage = rec.usage || prev.usage;
+      // The merged entry now stands for the newest delta.
+      prev.seq = rec.seq;
       return;
     }
   }
@@ -281,10 +302,10 @@ async function readSessionHead(file) {
   try {
     const size = Math.min((await fh.stat()).size, 64 * 1024);
     const buf = Buffer.alloc(size);
-    await fh.read(buf, 0, size, 0);
+    const { bytesRead } = await fh.read(buf, 0, size, 0);
     let header = null;
     let title = "";
-    for (const line of buf.toString("utf8").split("\n")) {
+    for (const line of buf.subarray(0, bytesRead).toString("utf8").split("\n")) {
       if (!line.trim()) continue;
       let rec;
       try {
@@ -325,23 +346,6 @@ async function stateForClient() {
     isStreaming: Boolean(st.data.isStreaming),
     sessionId: st.data.sessionId || null,
   };
-}
-
-async function sessionCwd(id) {
-  if (!id) return null;
-  try {
-    const groups = await readdir(SESSION_DIR, { withFileTypes: true });
-    for (const group of groups) {
-      if (!group.isDirectory()) continue;
-      const dir = path.join(SESSION_DIR, group.name);
-      const files = await readdir(dir);
-      const hit = files.find((name) => name.endsWith(`_${id}.jsonl`));
-      if (!hit) continue;
-      const head = await readSessionHead(path.join(dir, hit));
-      if (head && head.header.cwd) return head.header.cwd;
-    }
-  } catch {}
-  return null;
 }
 
 async function listSessions() {
@@ -604,6 +608,33 @@ function sameOrigin(req) {
   return [req.headers.host, forwarded].some((h) => h && String(h) === host);
 }
 
+const ALLOWED_HOSTS = new Set(
+  String(process.env.PIB_ALLOWED_HOSTS || "")
+    .split(",")
+    .map((h) => h.trim().toLowerCase())
+    .filter(Boolean),
+);
+
+// DNS rebinding defense, applied to every route.
+function hostAllowed(req) {
+  const raw = String(req.headers.host || "").toLowerCase();
+  const host = raw.startsWith("[") ? raw.slice(0, raw.indexOf("]") + 1) : raw.replace(/:\d+$/, "");
+  return (
+    host === "127.0.0.1" ||
+    host === "localhost" ||
+    host.endsWith(".ts.net") ||
+    ALLOWED_HOSTS.has(host)
+  );
+}
+
+function parseUrl(raw) {
+  try {
+    return new URL(raw || "/", `http://${HOST}`);
+  } catch {
+    return null;
+  }
+}
+
 const MIME = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -688,17 +719,23 @@ const BODY_LIMIT = 48 * 1024 * 1024;
 function readBody(req) {
   return new Promise((resolve, reject) => {
     let size = 0;
+    let tooLarge = false;
     const chunks = [];
     req.on("data", (chunk) => {
+      if (tooLarge) return;
       size += chunk.length;
       if (size > BODY_LIMIT) {
+        // Stop reading but keep the socket alive so the route can answer 400.
+        tooLarge = true;
+        chunks.length = 0;
+        req.pause();
         reject(new Error("body too large"));
-        req.destroy();
         return;
       }
       chunks.push(chunk);
     });
     req.on("end", () => {
+      if (tooLarge) return;
       try {
         resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {});
       } catch (e) {
@@ -739,31 +776,39 @@ async function handleSend(req, res) {
 }
 
 async function handleStop(req, res) {
+  // pi's interactive Esc behavior: pull queued messages out of the queue
+  // before aborting, so the client can put them back in the editor.
+  let cleared = [];
   try {
-    // pi's interactive Esc behavior: pull queued messages out of the queue
-    // before aborting, so the client can put them back in the editor.
-    let cleared = [];
-    try {
-      const q = await rpc({ type: "clear_queue" }, 10000);
-      if (q.success && q.data) {
-        cleared = [...(q.data.steering || []), ...(q.data.followUp || [])];
-      }
-    } catch {}
+    const q = await rpc({ type: "clear_queue" }, 10000);
+    if (q.success && q.data) {
+      cleared = [...(q.data.steering || []), ...(q.data.followUp || [])];
+    }
+  } catch {}
+  try {
     const result = await rpc({ type: "abort" }, 10000);
     return json(res, 200, { ok: true, aborted: result.success, cleared });
   } catch (e) {
-    return json(res, 500, { ok: false, error: String(e.message || e) });
+    // The queue is already cleared: return the texts even if abort failed.
+    return json(res, 200, { ok: true, aborted: false, cleared, error: String(e.message || e) });
   }
 }
 
 async function bootstrap(client) {
+  let events = [];
   try {
     const state = await rpc({ type: "get_state" });
     const messages = await rpc({ type: "get_messages" });
     const s = state.success ? state.data : {};
     streaming = Boolean(s.isStreaming);
     if (s.sessionId) currentSessionId = s.sessionId;
-    const sessionDir = (s.sessionId && (await sessionCwd(s.sessionId))) || CWD;
+    let sessionDir = CWD;
+    if (s.sessionFile) {
+      try {
+        const head = await readSessionHead(s.sessionFile);
+        if (head && head.header.cwd) sessionDir = head.header.cwd;
+      } catch {}
+    }
     client.send({
       type: "hello",
       cwd: sessionDir,
@@ -779,7 +824,8 @@ async function bootstrap(client) {
       },
       messages: (messages.success && messages.data?.messages) || [],
     });
-    if (replay.length) client.send({ type: "replay", events: replay.slice() });
+    events = replay.slice();
+    if (events.length) client.send({ type: "replay", events });
   } catch (e) {
     client.send({
       type: "hello",
@@ -793,11 +839,24 @@ async function bootstrap(client) {
     });
   }
   client.booting = false;
-  for (const payload of client.queue.splice(0)) client.send(payload);
+  // Whatever was queued during bootstrap is already merged into the replay
+  // journal; flush only payloads newer than its newest record.
+  const replaySeq = events.reduce((max, e) => Math.max(max, e.seq || 0), 0);
+  for (const payload of client.queue.splice(0)) {
+    if (!events.length || (payload.seq || 0) > replaySeq) client.send(payload);
+  }
 }
 
-const server = createServer(async (req, res) => {
-  const url = new URL(req.url, `http://${HOST}`);
+async function route(req, res) {
+  const url = parseUrl(req.url);
+  if (!url) return json(res, 400, { ok: false, error: "bad request url" });
+  if (!hostAllowed(req)) return json(res, 403, { ok: false, error: "host not allowed" });
+  let pathname;
+  try {
+    pathname = decodeURIComponent(url.pathname);
+  } catch {
+    return json(res, 400, { ok: false, error: "bad path" });
+  }
 
   if (req.method === "GET" && url.pathname === "/api/health") {
     return json(res, 200, { ok: true, pid: process.pid, cwd: CWD, port: actualPort, viewers: clients.size });
@@ -890,17 +949,25 @@ const server = createServer(async (req, res) => {
     const client = {
       res,
       booting: true,
+      closed: false,
       queue: [],
       send(payload) {
-        res.write(`data: ${JSON.stringify(payload)}\n\n`);
+        if (this.closed) return;
+        try {
+          res.write(`data: ${JSON.stringify(payload)}\n\n`);
+        } catch {
+          this.closed = true;
+          clients.delete(this);
+        }
       },
     };
     clients.add(client);
     req.on("close", () => {
+      client.closed = true;
       clients.delete(client);
       res.end();
     });
-    bootstrap(client);
+    bootstrap(client).catch(() => {});
     return;
   }
 
@@ -934,15 +1001,34 @@ const server = createServer(async (req, res) => {
   }
 
   if (req.method === "GET" || req.method === "HEAD") {
-    if (await serveStatic(res, decodeURIComponent(url.pathname))) return;
+    if (await serveStatic(res, pathname)) return;
   }
 
   res.writeHead(404, { "content-type": "text/plain" });
   res.end("not found");
+}
+
+const server = createServer((req, res) => {
+  // One bad request must not take down the server or orphan the pi child.
+  route(req, res).catch((err) => {
+    console.error("pib: request failed", err);
+    try {
+      if (!res.headersSent) json(res, 500, { ok: false, error: "internal error" });
+      else res.end();
+    } catch {}
+  });
 });
 
 setInterval(() => {
-  for (const c of clients) c.res.write(": ping\n\n");
+  for (const c of clients) {
+    if (c.closed) continue;
+    try {
+      c.res.write(": ping\n\n");
+    } catch {
+      c.closed = true;
+      clients.delete(c);
+    }
+  }
 }, 20000).unref();
 
 let actualPort = PORT;
@@ -969,11 +1055,31 @@ process.on("SIGTERM", () => shutdown(0));
 process.on("SIGINT", () => shutdown(0));
 process.on("SIGHUP", () => shutdown(0));
 
+// Log and keep serving: a stray rejection must not leave pi running without us.
+process.on("unhandledRejection", (err) => {
+  console.error("pib: unhandled rejection", err);
+});
+process.on("uncaughtException", (err) => {
+  console.error("pib: uncaught exception", err);
+});
+process.on("exit", () => {
+  try {
+    pi.kill();
+  } catch {}
+});
+
+server.on("clientError", (_err, socket) => socket.destroy());
+
 server.on("error", (err) => {
   if (err.code === "EADDRINUSE") console.error(`pib: port ${actualPort} in use`);
   else console.error(err);
   process.exit(1);
 });
+
+// Keep the CLI's log file from growing without bound across restarts.
+try {
+  if (statSync(LOG_FILE).size > LOG_LIMIT) truncateSync(LOG_FILE, 0);
+} catch {}
 
 server.listen(actualPort, HOST, () => {
   actualPort = server.address().port;

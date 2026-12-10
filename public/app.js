@@ -13,7 +13,6 @@
   const caretEl = $("caret");
   const mirrorEl = $("mirror");
   const tagsEl = $("tags");
-  const promptEl = $("prompt");
   const statusLeft = $("status-left");
   const statusRight = $("status-right");
   const slash = $("slash");
@@ -38,7 +37,6 @@
     cwd: "",
     home: "",
     theme: null,
-    sessionId: null,
     contextTokens: 0,
     rate: 0,
     turn: null,
@@ -92,10 +90,10 @@
       .map((b) => `data:${b.mimeType};base64,${b.data}`);
   }
 
-  function imagesHtml(images, cls) {
+  function imagesHtml(images) {
     if (!images || !images.length) return "";
     return images
-      .map((src) => `<img class="${cls || "msg-img"}" src="${esc(src)}" alt="" loading="lazy">`)
+      .map((src) => `<img class="msg-img" src="${esc(src)}" alt="" loading="lazy">`)
       .join("");
   }
 
@@ -116,6 +114,10 @@
     const start = text.lastIndexOf("\n\n[");
     if (start === -1 || !text.slice(start).includes(marker)) return text;
     return text.slice(0, start).replace(/\s+$/, "");
+  }
+
+  function cleanOutput(text, details) {
+    return text ? stripTruncationFooter(outText(text), details) : "";
   }
 
   function oneLine(s, max) {
@@ -342,7 +344,7 @@
     for (const m of S.messages) {
       if (m.role !== "assistant" || !m.blocks) continue;
       for (const b of m.blocks) {
-        if (b.kind === "tool" && b.id && (b.output || b.isError)) {
+        if (b.kind === "tool" && b.id) {
           map.set(b.id, {
             output: b.output,
             images: b.images,
@@ -386,12 +388,9 @@
   }
 
   function estimateTokens(text) {
-    let n = 0;
-    for (const ch of String(text || "")) {
-      if (/[\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uffef]/.test(ch)) n += 1;
-      else n += 0.25;
-    }
-    return n;
+    const s = String(text || "");
+    const cjk = (s.match(/[\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uffef]/g) || []).length;
+    return cjk + (Array.from(s).length - cjk) * 0.25;
   }
 
   function fmtTokens(n) {
@@ -465,12 +464,19 @@
     return [...new Set(list)];
   }
 
+  const providerColors = new Map();
+
   function providerColor(id) {
+    const key = String(id);
+    const cached = providerColors.get(key);
+    if (cached) return cached;
     const list = palette();
     if (!list.length) return "var(--dim)";
     let h = 0;
-    for (const ch of String(id)) h = (h * 31 + ch.charCodeAt(0)) | 0;
-    return readable(list[Math.abs(h) % list.length]);
+    for (const ch of key) h = (h * 31 + ch.charCodeAt(0)) | 0;
+    const color = readable(list[Math.abs(h) % list.length]);
+    providerColors.set(key, color);
+    return color;
   }
 
   const THINK_COLOR = {
@@ -583,20 +589,20 @@
     return `<pre class="diff">${body}</pre>`;
   }
 
-  function codeHtml(text, lang) {
-    const s = outText(text);
+  function codeHtml(text, lang, details) {
+    const s = cleanOutput(text, details);
     if (!s) return "";
     const cls = lang ? ` class="language-${lang}"` : "";
     return `<pre class="tool-code"><code${cls}>${esc(s)}</code></pre>`;
   }
 
   function outputHtml(b) {
-    const text = b.output ? stripTruncationFooter(outText(b.output), b.details) : "";
+    const text = cleanOutput(b.output, b.details);
     return text ? `<pre class="tool-o">${esc(text)}</pre>` : "";
   }
 
   function outputLines(b) {
-    return lineCount(b.output ? stripTruncationFooter(outText(b.output), b.details) : "");
+    return lineCount(cleanOutput(b.output, b.details));
   }
 
   function toolMeta(b) {
@@ -652,7 +658,7 @@
   }
 
   function writeBody(args, b) {
-    let out = codeHtml(args && args.content, langFor(args && args.path));
+    let out = codeHtml(args && args.content, langFor(args && args.path), b.details);
     if (b.isError) out += outputHtml(b);
     return out;
   }
@@ -668,9 +674,9 @@
     let body;
     if (name === "edit") body = editBody(args, b);
     else if (name === "write") body = writeBody(args, b);
-    else if (name === "read") body = codeHtml(b.output, langFor(args.path || args.file_path)) || outputHtml(b);
+    else if (name === "read") body = codeHtml(b.output, langFor(args.path || args.file_path), b.details) || outputHtml(b);
     else if (name === "codemode" && typeof args.code === "string") {
-      body = codeHtml(args.code, "javascript") + outputHtml(b);
+      body = codeHtml(args.code, "javascript", b.details) + outputHtml(b);
     } else if (PLAIN_OUTPUT.has(name)) body = outputHtml(b);
     else {
       const argText = args && Object.keys(args).length ? JSON.stringify(args, null, 2) : "";
@@ -725,7 +731,30 @@
         if (!b.text) continue;
         out += `<div class="think">${esc(b.text)}</div>`;
       } else if (b.kind === "tool") {
-        out += toolHtml(b);
+        // Tool results never mutate in place, so reference comparison is exact
+        // and avoids re-escaping a large output on every streaming frame.
+        if (
+          !b._html ||
+          b._cName !== b.name ||
+          b._cArgs !== b.args ||
+          b._cRunning !== b.running ||
+          b._cError !== b.isError ||
+          b._cOutput !== b.output ||
+          b._cDuration !== b.durationMs ||
+          b._cDetails !== b.details ||
+          b._cImages !== b.images
+        ) {
+          b._html = toolHtml(b);
+          b._cName = b.name;
+          b._cArgs = b.args;
+          b._cRunning = b.running;
+          b._cError = b.isError;
+          b._cOutput = b.output;
+          b._cDuration = b.durationMs;
+          b._cDetails = b.details;
+          b._cImages = b.images;
+        }
+        out += b._html;
       }
     }
     if (cursor && !blocks.length) {
@@ -820,6 +849,14 @@
     return msg;
   }
 
+  function removeMessage(msg) {
+    const i = S.messages.indexOf(msg);
+    if (i < 0) return;
+    S.messages.splice(i, 1);
+    const node = S.nodes.splice(i, 1)[0];
+    if (node) node.remove();
+  }
+
   function renderAll() {
     transcript.innerHTML = "";
     S.nodes = [];
@@ -866,31 +903,40 @@
     const ctx = window ? `${pct.toFixed(0)}% ${fmtTokens(S.contextTokens)}/${fmtTokens(window)}` : "—";
     const rate = S.rate ? `${Math.round(S.rate)} t/s` : "—";
     const think = S.thinking || "";
-    const thinkColorValue = thinkColor(think);
     const phase = S.dead ? "idle" : S.streaming ? S.phase || "running" : "idle";
     const running = phase !== "idle";
 
-    statusLeft.innerHTML =
+    const leftHtml =
       `<span class="status-cwd">${esc(shortenPath(S.cwd, 3))}</span>` +
       `<span class="status-ctx"><span class="sep">·</span><span class="ctx${window && pct > 70 ? " hot" : ""}">${ctx}</span></span>` +
       `<span class="status-rate"><span class="sep">·</span><span class="rate">${rate}</span></span>`;
-    const rightHtml =
-      modelNameHtml(name, phase) +
-      (provider
-        ? `<span class="status-provider"><span class="sep">·</span><span class="provider" style="color:${providerColor(provider)}">${esc(provider)}</span></span>`
-        : "") +
-      (think
-        ? `<span class="status-think"><span class="sep">·</span><span class="think-level${think === "max" ? " level-max" : ""}" style="--lv:${thinkColorValue}">${esc(THINK_LABEL[think] || think)}</span></span>`
-        : "") +
-      (S.queued ? `<span class="queued">+${S.queued}</span>` : "");
-    // Rebuilding innerHTML restarts CSS animations, so only replace it when it changes.
-    if (statusRight._html !== rightHtml) {
-      statusRight.innerHTML = rightHtml;
-      statusRight._html = rightHtml;
+    if (statusLeft._html !== leftHtml) {
+      statusLeft.innerHTML = leftHtml;
+      statusLeft._html = leftHtml;
+    }
+
+    const rightKey = [name, phase, provider, think, S.queued].join("\u0000");
+    if (statusRight._key !== rightKey) {
+      const rightHtml =
+        modelNameHtml(name, phase) +
+        (provider
+          ? `<span class="status-provider"><span class="sep">·</span><span class="provider" style="color:${providerColor(provider)}">${esc(provider)}</span></span>`
+          : "") +
+        (think
+          ? `<span class="status-think"><span class="sep">·</span><span class="think-level${think === "max" ? " level-max" : ""}" style="--lv:${thinkColor(think)}">${esc(THINK_LABEL[think] || think)}</span></span>`
+          : "") +
+        (S.queued ? `<span class="queued">+${S.queued}</span>` : "");
+      // Rebuilding innerHTML restarts CSS animations, so only replace it when it changes.
+      if (statusRight._html !== rightHtml) {
+        statusRight.innerHTML = rightHtml;
+        statusRight._html = rightHtml;
+      }
+      statusRight._key = rightKey;
     }
 
     stopBtn.hidden = !running;
-    document.title = S.cwd ? currentFolder(S.cwd) : "~";
+    const title = S.cwd ? currentFolder(S.cwd) : "~";
+    if (document.title !== title) document.title = title;
   }
 
   // The model name is the run indicator: a breathing rainbow while the agent
@@ -909,6 +955,8 @@
   function applyTheme(t) {
     if (!t) return;
     S.theme = t;
+    providerColors.clear();
+    statusRight._key = null;
     const root = document.documentElement.style;
     const map = {
       "--bg": t.bg,
@@ -972,7 +1020,6 @@
     const line = parseFloat(getComputedStyle(input).lineHeight) || 22;
     const maxLines = Math.max(2, Math.min(5, Math.floor((window.innerHeight * 0.35) / line)));
     input.style.height = Math.min(input.scrollHeight, line * maxLines) + "px";
-    promptEl.classList.toggle("empty", input.value.length === 0);
     updateCaret();
   }
 
@@ -1190,10 +1237,19 @@
       updateStatus();
       pinBottom();
     } else {
-      optimistic = push({ role: "user", text, images: images.map((img) => img.url), optimistic: true });
+      optimistic = push({ role: "user", text, images: images.map((img) => img.url) });
       S.pendingUsers.push(optimistic);
       pinBottom();
     }
+    const restoreComposer = () => {
+      input.value = typed;
+      S.blocks = blocks.slice();
+      S.images = images.slice();
+      renderTags();
+      renderAttachments();
+      grow();
+      updateCaret();
+    };
     const drop = () => {
       if (queued) {
         const i = S.pending.indexOf(queued);
@@ -1205,7 +1261,7 @@
       }
       const i = S.pendingUsers.indexOf(optimistic);
       if (i >= 0) S.pendingUsers.splice(i, 1);
-      optimistic.optimistic = false;
+      removeMessage(optimistic);
     };
     try {
       const res = await fetch("/api/send", {
@@ -1216,6 +1272,7 @@
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok) {
         drop();
+        restoreComposer();
         push({ role: "note", tone: "err", text: `send failed: ${data.error || res.status}` });
       } else if (data.disposition === "handled") {
         // Extension commands never emit a user message; do not leave this queued.
@@ -1225,6 +1282,7 @@
       }
     } catch (err) {
       drop();
+      restoreComposer();
       push({ role: "note", tone: "err", text: `send failed: ${err.message || err}` });
     }
   }
@@ -1340,7 +1398,7 @@
       const res = await fetch("/api/command", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ text, images: images.map(({ data, mimeType }) => ({ data, mimeType })) }),
+        body: JSON.stringify({ text }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok) {
@@ -1517,7 +1575,7 @@
       const res = await fetch("/api/command", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ text, images: images.map(({ data, mimeType }) => ({ data, mimeType })) }),
+        body: JSON.stringify({ text }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok) {
@@ -1546,6 +1604,7 @@
   }
 
   function renderResume() {
+    overlay.classList.toggle("scope-cwd", R.scope === "cwd");
     if (R.loading) {
       resumeList.innerHTML = '<div class="resume-row empty">loading…</div>';
       resumeMsg.hidden = true;
@@ -1558,7 +1617,6 @@
       resumeMsg.textContent = "";
       return;
     }
-    overlay.classList.toggle("scope-cwd", R.scope === "cwd");
     resumeList.innerHTML = R.items
       .map((s, i) => {
         const selected = i === R.index;
@@ -1684,6 +1742,8 @@
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok) throw new Error(data.error || String(res.status));
+      const ai = R.all.findIndex((s) => s.path === item.path);
+      if (ai >= 0) R.all.splice(ai, 1);
       R.items.splice(R.index, 1);
       R.index = Math.max(0, Math.min(R.items.length - 1, R.index));
       R.pendingDelete = null;
@@ -1708,7 +1768,6 @@
     S.home = d.home || "";
     S.model = d.state?.model || null;
     S.thinking = d.state?.thinkingLevel || null;
-    S.sessionId = d.state?.sessionId || null;
     S.streaming = Boolean(d.state?.isStreaming);
     S.phase = S.streaming ? "running" : "idle";
     S.dead = false;
@@ -1718,11 +1777,12 @@
     S.queued = Number(d.state?.pendingMessageCount) || 0;
     applyTheme(d.theme);
     S.messages = fromPiMessages(d.messages || []);
+    for (const m of S.messages) m.live = false;
     contextFromMessages(d.messages || []);
     if (d.error) S.messages.push({ role: "note", tone: "err", text: d.error });
     if (S.streaming) {
       const last = S.messages[S.messages.length - 1];
-      if (last && last.role === "assistant") last.live = true;
+      if (last && last.role === "assistant" && !last.stopReason) last.live = true;
     }
     renderAll();
     updateStatus();
@@ -1748,12 +1808,7 @@
       }
       // Slash commands and templates are expanded by pi: the event text differs
       // from what was typed. Keep the echoed prompt, matched in send order.
-      let optimistic = S.pendingUsers.shift();
-      if (!optimistic) optimistic = S.messages.find((m) => m.role === "user" && m.optimistic);
-      if (optimistic) {
-        optimistic.optimistic = false;
-        return;
-      }
+      if (S.pendingUsers.shift()) return;
       push({ role: "user", text, images });
       return;
     }
@@ -1909,6 +1964,7 @@
         S.turn = null;
         S.queued = 0;
         S.pending = [];
+        S.pendingUsers = [];
         renderQueued();
         const last = S.messages[S.messages.length - 1];
         if (last && last.role === "assistant") last.live = false;
@@ -1951,12 +2007,21 @@
       case "queue_update":
         reconcileQueued([...(rec.steering || []), ...(rec.followUp || [])]);
         return updateStatus();
-      case "dead":
+      case "dead": {
         S.dead = true;
         S.streaming = false;
         S.phase = "idle";
+        S.pending = [];
+        S.pendingUsers = [];
+        S.queued = 0;
+        renderQueued();
+        const last = S.messages[S.messages.length - 1];
+        for (const m of S.messages) m.live = false;
+        if (last) schedule(last);
         updateStatus();
+        source.close();
         return push({ role: "note", tone: "err", text: `pi exited${rec.code != null ? ` (code ${rec.code})` : ""}` });
+      }
       default:
         return;
     }
@@ -1985,6 +2050,7 @@
       }
       if (e.key === "Escape") {
         e.preventDefault();
+        e.stopPropagation();
         closeSlash();
         return;
       }
@@ -2034,11 +2100,9 @@
   });
 
   input.addEventListener("focus", () => {
-    promptEl.classList.add("focused");
     updateCaret();
   });
   input.addEventListener("blur", () => {
-    promptEl.classList.remove("focused");
     updateCaret();
   });
   input.addEventListener("scroll", updateCaret, { passive: true });

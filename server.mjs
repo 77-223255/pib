@@ -592,7 +592,16 @@ function json(res, status, body) {
 function sameOrigin(req) {
   const origin = req.headers.origin;
   if (!origin) return true;
-  return origin === `http://127.0.0.1:${actualPort}` || origin === `http://localhost:${actualPort}`;
+  let host;
+  try {
+    host = new URL(origin).host;
+  } catch {
+    return false;
+  }
+  // Compare against the Host the request reached us on: a local reverse proxy
+  // (tailscale serve) keeps working, cross-site POSTs stay blocked.
+  const forwarded = String(req.headers["x-forwarded-host"] || "").split(",")[0].trim();
+  return [req.headers.host, forwarded].some((h) => h && String(h) === host);
 }
 
 const MIME = {

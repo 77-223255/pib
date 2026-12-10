@@ -26,6 +26,22 @@ pib stop   # stop it
 One server, one pi session. `pib` starts the agent in the directory it is first run in; running it
 again opens the existing page instead of starting a second server or tab.
 
+## From another device (Tailscale)
+
+pib listens on `127.0.0.1` only. Share it inside your tailnet with `tailscale serve` (MagicDNS and
+HTTPS need to be enabled in the tailnet for certificates):
+
+```bash
+tailscale serve --bg 4780        # https://<machine>.<tailnet>.ts.net -> 127.0.0.1:4780
+tailscale serve status           # shows the URL
+tailscale serve reset            # stop sharing
+```
+
+Without HTTPS certificates, `tailscale serve --bg --http=8080 4780` serves plain HTTP on the
+tailnet instead. pib has no login of its own: anyone your tailnet ACLs allow can use it. POSTs are
+accepted when their Origin matches the Host they arrived on, so the proxy works while cross-site
+requests stay blocked.
+
 ## Keys
 
 | Action | Key |

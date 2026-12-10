@@ -1,0 +1,70 @@
+# pib
+
+A minimal, terminal-like web UI for the [pi](https://pi.dev) coding agent. Input, send, stop.
+Markdown, LaTeX, tool calls, images. No sidebar, no settings, no extra panels.
+
+## Requirements
+
+- Node.js 22.19 or newer
+- pi installed and authenticated (`~/.pi/agent`)
+
+## Install
+
+```bash
+npm install        # marked, katex, highlight.js — only needed to vendor the browser builds
+npm run vendor     # write them into public/vendor
+npm link           # expose the `pib` command
+```
+
+## Run
+
+```bash
+pib        # start the server and open the page, or open the existing one
+pib stop   # stop it
+```
+
+One server, one pi session. `pib` starts the agent in the directory it is first run in; running it
+again opens the existing page instead of starting a second server or tab.
+
+## Keys
+
+| Action | Key |
+| --- | --- |
+| send, or steer while running | `Enter` |
+| newline | `Shift`+`Enter` |
+| stop | `Esc` or `■` |
+| jump to the newest message when scrolled up | click `↓ latest` |
+| remove the last image or text tag | `Backspace` on an empty prompt |
+
+In menus: `↑`/`↓` move, `Enter` select, `Esc` close, `Tab` completes a slash command.
+
+## Slash commands
+
+`/new` `/resume` `/compact` `/name` `/session` `/thinking` `/model` `/clone` `/copy` `/export`
+`/quit`
+
+- `/resume` lists sessions of the current folder; `/resume all` (or `Tab`) shows every session.
+  `Ctrl+D` twice deletes one; the current session is protected.
+- `/thinking` and `/model` open pickers; `/model` has a search field. `/export [path]` writes HTML.
+- `/quit` stops the pib server (like `pib stop`) and disconnects the page; the session file stays.
+- pi skills are not listed in `/`; they still run when typed (`/skill:name`).
+
+## Input
+
+Images can be pasted or dropped. They appear in the composer at their natural size (scaled down only
+when wider than the page or taller than 45vh) and are sent with the message. The prompt stops
+growing at five lines and scrolls; a pasted block over 12 lines becomes a `▤ N lines` tag.
+
+`$...$` and `$$...$$` render with KaTeX. Code is highlighted with highlight.js. Tool calls get
+dedicated views: bash (command, output, exit code), edit (coloured diff), write/read (highlighted),
+with images, durations and errors from tool results.
+
+## Notes
+
+- The server spawns `pi --mode rpc` and streams the JSONL event stream over SSE; prompts and aborts
+  go back over HTTP. One page, one session, one child process.
+- Sessions are pi's own, under `~/.pi/agent/sessions`.
+- Theme colors come from the current Omarchy theme (`colors.toml`); the font from `omarchy font
+  current`. Context usage is grey, and red above 70% of the window.
+- Binds `127.0.0.1` only and checks the `Origin` header on POST. Optional environment:
+  `PIB_PORT`, `PIB_MODEL`, `PIB_PROVIDER`, `PIB_NO_OPEN`.

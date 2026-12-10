@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; font-src 'self'"
+    />
+    <title>pib</title>
+    <link rel="icon" href="/favicon.svg" />
+    <style>
+      /* THEME */
+    </style>
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/vendor/katex.min.css" />
+  </head>
+  <body>
+    <main id="log"><div class="wrap" id="transcript"></div></main>
+
+    <footer id="composer">
+      <button id="jump" type="button" hidden>↓ latest</button>
+      <div id="picker" hidden>
+        <div id="picker-panel">
+          <div id="picker-search-wrap" hidden>
+            <input id="picker-search" type="text" placeholder="search" spellcheck="false" autocomplete="off" />
+          </div>
+          <div id="picker-list"></div>
+          <div id="picker-msg" hidden></div>
+        </div>
+      </div>
+      <div id="slash" hidden>
+        <div id="slash-panel"><div id="slash-list"></div></div>
+      </div>
+      <div id="resume" hidden>
+        <div id="resume-panel">
+          <div id="resume-list"></div>
+          <div id="resume-msg" hidden></div>
+        </div>
+      </div>
+      <div id="status"><span id="status-left"></span><span id="status-right"></span></div>
+      <div class="wrap">
+        <div id="attachments" hidden></div>
+        <div id="tags" hidden></div>
+        <div id="prompt" class="empty">
+          <span id="caret" aria-hidden="true"></span>
+          <div id="mirror" aria-hidden="true"></div>
+          <textarea
+            id="input"
+            rows="1"
+            spellcheck="false"
+            autocomplete="off"
+            autocapitalize="off"
+          ></textarea>
+          <button id="stop" type="button" title="stop (Esc)" hidden>■</button>
+        </div>
+      </div>
+    </footer>
+    <script src="/vendor/marked.js"></script>
+    <script src="/vendor/katex.min.js"></script>
+    <script src="/vendor/highlight.min.js"></script>
+    <script src="/app.js"></script>
+  </body>
+</html>

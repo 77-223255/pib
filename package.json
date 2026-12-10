@@ -1,0 +1,31 @@
+{
+  "name": "pib",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Minimal terminal-like web UI for the pi coding agent: input, send, stop, LaTeX, images.",
+  "type": "module",
+  "bin": {
+    "pib": "bin/pib.mjs"
+  },
+  "scripts": {
+    "vendor": "node scripts/vendor.mjs",
+    "start": "node server.mjs"
+  },
+  "dependencies": {
+    "highlight.js": "^11.12.0",
+    "katex": "^0.19.1",
+    "marked": "^18.4.1"
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  },
+  "author": "Enze Shi",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/77-223255/pib.git"
+  }
+}

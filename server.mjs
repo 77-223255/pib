@@ -1,0 +1,874 @@
+// pib server: one pi RPC child, one browser page, nothing else.
+import { execFileSync, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { createServer } from "node:http";
+import { readFileSync, watch } from "node:fs";
+import { open, readFile, readdir, stat, unlink } from "node:fs/promises";
+import { homedir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const ROOT = path.dirname(fileURLToPath(import.meta.url));
+const PUBLIC_DIR = path.join(ROOT, "public");
+
+const argv = process.argv.slice(2);
+const opt = (name, fallback) => {
+  const i = argv.indexOf(name);
+  return i >= 0 && argv[i + 1] ? argv[i + 1] : fallback;
+};
+
+const CWD = path.resolve(opt("--cwd", process.cwd()));
+const PORT = Number(opt("--port", process.env.PIB_PORT || 4780));
+const HOST = "127.0.0.1";
+const PI = process.env.PIB_PI || "pi";
+const SESSION_DIR = process.env.PI_CODING_AGENT_SESSION_DIR || path.join(homedir(), ".pi/agent/sessions");
+const INSTANCE = randomUUID();
+let currentSessionId = null;
+
+const GLYPH_TERMINAL =
+  "M17 665Q0 682 0.0 706.0Q0 730 17.0 747.0Q34 764 58.0 764.0Q82 764 99 747L445 400Q462 384 462.0 360.0Q462 336 445 319L99 -27Q82 -44 58.0 -44.0Q34 -44 17.0 -27.0Q0 -10 0.0 14.0Q0 38 17 54L322 360ZM462 71H981Q1006 70 1022.0 54.0Q1038 38 1038.0 14.0Q1038 -10 1022.0 -27.0Q1006 -44 981 -44H462Q438 -44 421.0 -27.0Q404 -10 404.0 14.0Q404 38 421.0 54.0Q438 70 462 71Z";
+
+// ---------------------------------------------------------------- theme
+
+const THEME_DIR = path.join(homedir(), ".local/state/omarchy/current/theme");
+const COLORS_FILE = path.join(THEME_DIR, "colors.toml");
+
+function readColors() {
+  const out = {};
+  try {
+    for (const line of readFileSync(COLORS_FILE, "utf8").split("\n")) {
+      const m = /^\s*([a-z_]+)\s*=\s*"([^"]*)"/.exec(line);
+      if (m) out[m[1]] = m[2];
+    }
+  } catch {}
+  return out;
+}
+
+function themeFrom(colors) {
+  const c = colors;
+  return {
+    bg: c.background || "#121212",
+    bgDeep: c.dark_background || c.darker_background || "#0d0d0d",
+    bgRaised: c.lighter_background || "#1e1e1e",
+    fg: c.foreground || "#bebebe",
+    dim: c.light_foreground || "#8a8a8d",
+    faint: c.dark_foreground || "#555555",
+    accent: c.accent || "#e68e0d",
+    sel: c.selection || "#2a2a2a",
+    red: c.red || "#d35f5f",
+    green: c.green || "#ffc107",
+    yellow: c.yellow || "#ffd75f",
+    orange: c.orange || "#ff9f43",
+    cyan: c.cyan || "#6fc3df",
+    blue: c.blue || "#7aa2f7",
+    magenta: c.magenta || "#d183e8",
+    brown: c.brown || "#a0715a",
+  };
+}
+
+let theme = themeFrom(readColors());
+
+function readFont() {
+  if (process.env.PIB_FONT) return process.env.PIB_FONT;
+  try {
+    return execFileSync("omarchy", ["font", "current"], { encoding: "utf8", timeout: 2000 }).trim();
+  } catch {
+    return "";
+  }
+}
+
+const MONO = readFont() || "JetBrainsMono Nerd Font";
+const FONT_STACK = `"${MONO}", ui-monospace, SFMono-Regular, Menlo, monospace`;
+
+try {
+  const stateDir = path.dirname(THEME_DIR);
+  let timer = null;
+  watch(stateDir, { persistent: false }, () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      const next = themeFrom(readColors());
+      if (JSON.stringify(next) !== JSON.stringify(theme)) {
+        theme = next;
+        broadcast({ type: "theme", theme });
+      }
+    }, 120);
+  });
+} catch {}
+
+// ---------------------------------------------------------------- SSE
+
+const clients = new Set();
+
+function broadcast(payload) {
+  for (const c of clients) {
+    if (c.booting) c.queue.push(payload);
+    else c.send(payload);
+  }
+}
+
+// ---------------------------------------------------------------- pi RPC
+
+let streaming = false;
+let piDead = false;
+
+const piArgs = ["--mode", "rpc"];
+if (process.env.PIB_MODEL) piArgs.push("--model", process.env.PIB_MODEL);
+if (process.env.PIB_PROVIDER) piArgs.push("--provider", process.env.PIB_PROVIDER);
+
+const pi = spawn(PI, piArgs, {
+  cwd: CWD,
+  env: process.env,
+  stdio: ["pipe", "pipe", "pipe"],
+});
+
+pi.on("error", (err) => {
+  piDead = true;
+  for (const c of clients) c.send({ type: "dead", code: null, error: String(err.message || err) });
+});
+
+let pending = new Map();
+let seq = 0;
+
+function rpc(command, timeoutMs = 30000) {
+  return new Promise((resolve, reject) => {
+    if (piDead) return reject(new Error("pi process is not running"));
+    const id = `pib-${++seq}`;
+    const timer = setTimeout(() => {
+      pending.delete(id);
+      reject(new Error(`timeout: ${command.type}`));
+    }, timeoutMs);
+    pending.set(id, {
+      resolve: (v) => {
+        clearTimeout(timer);
+        resolve(v);
+      },
+      reject: (e) => {
+        clearTimeout(timer);
+        reject(e);
+      },
+    });
+    try {
+      pi.stdin.write(JSON.stringify({ ...command, id }) + "\n");
+    } catch (e) {
+      pending.delete(id);
+      clearTimeout(timer);
+      reject(e);
+    }
+  });
+}
+
+function onRecord(rec) {
+  if (rec.type === "response" && rec.id && pending.has(rec.id)) {
+    const p = pending.get(rec.id);
+    pending.delete(rec.id);
+    p.resolve(rec);
+    return;
+  }
+  if (rec.type === "extension_ui_request") {
+    // No dialog UI in pib: cancel blocking dialogs so the agent never waits,
+    // and surface notifications as transcript lines.
+    if (["select", "confirm", "input", "editor"].includes(rec.method)) {
+      try {
+        pi.stdin.write(JSON.stringify({ type: "extension_ui_response", id: rec.id, cancelled: true }) + "\n");
+      } catch {}
+      broadcast({
+        type: "ui_note",
+        tone: "err",
+        text: `${rec.title || rec.method}: needs an interactive dialog, cancelled`,
+      });
+      return;
+    }
+    if (rec.method === "notify" && rec.message) {
+      broadcast({ type: "ui_note", tone: rec.notifyType === "error" ? "err" : "", text: rec.message });
+      return;
+    }
+    return;
+  }
+  if (rec.type === "agent_start") streaming = true;
+  if (rec.type === "agent_settled") streaming = false;
+  broadcast(rec);
+}
+
+// Strict JSONL framing on LF only (see pi docs: readline splits on U+2028).
+let stdoutBuf = "";
+pi.stdout.setEncoding("utf8");
+pi.stdout.on("data", (chunk) => {
+  stdoutBuf += chunk;
+  let i;
+  while ((i = stdoutBuf.indexOf("\n")) >= 0) {
+    const line = stdoutBuf.slice(0, i).replace(/\r$/, "");
+    stdoutBuf = stdoutBuf.slice(i + 1);
+    if (!line.trim()) continue;
+    let rec;
+    try {
+      rec = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    onRecord(rec);
+  }
+});
+
+pi.stderr.setEncoding("utf8");
+pi.stderr.on("data", (d) => process.stderr.write(d));
+
+pi.on("exit", (code) => {
+  piDead = true;
+  streaming = false;
+  for (const [, p] of pending) p.reject(new Error("pi process exited"));
+  pending = new Map();
+  broadcast({ type: "dead", code });
+});
+
+// ---------------------------------------------------------------- sessions
+
+function sessionText(content) {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .filter((b) => b && b.type === "text")
+    .map((b) => b.text || "")
+    .join(" ");
+}
+
+async function readSessionHead(file) {
+  const fh = await open(file, "r");
+  try {
+    const size = Math.min((await fh.stat()).size, 64 * 1024);
+    const buf = Buffer.alloc(size);
+    await fh.read(buf, 0, size, 0);
+    let header = null;
+    let title = "";
+    for (const line of buf.toString("utf8").split("\n")) {
+      if (!line.trim()) continue;
+      let rec;
+      try {
+        rec = JSON.parse(line);
+      } catch {
+        if (header) break;
+        continue;
+      }
+      if (!header) {
+        if (rec.type !== "session") return null;
+        header = rec;
+        continue;
+      }
+      if (rec.type === "message" && rec.message && rec.message.role === "user") {
+        title = sessionText(rec.message.content);
+        if (title.trim()) break;
+      }
+    }
+    return header ? { header, title } : null;
+  } finally {
+    await fh.close();
+  }
+}
+
+function fmtCount(n) {
+  n = Number(n) || 0;
+  if (n >= 1e6) return (n / 1e6).toFixed(1).replace(/\.0$/, "") + "M";
+  if (n >= 1e3) return Math.round(n / 1e3) + "k";
+  return String(Math.round(n));
+}
+
+async function stateForClient() {
+  const st = await rpc({ type: "get_state" });
+  if (!st.success || !st.data) return null;
+  return {
+    model: st.data.model || null,
+    thinkingLevel: st.data.thinkingLevel || null,
+    isStreaming: Boolean(st.data.isStreaming),
+    sessionId: st.data.sessionId || null,
+  };
+}
+
+async function sessionCwd(id) {
+  if (!id) return null;
+  try {
+    const groups = await readdir(SESSION_DIR, { withFileTypes: true });
+    for (const group of groups) {
+      if (!group.isDirectory()) continue;
+      const dir = path.join(SESSION_DIR, group.name);
+      const files = await readdir(dir);
+      const hit = files.find((name) => name.endsWith(`_${id}.jsonl`));
+      if (!hit) continue;
+      const head = await readSessionHead(path.join(dir, hit));
+      if (head && head.header.cwd) return head.header.cwd;
+    }
+  } catch {}
+  return null;
+}
+
+async function listSessions() {
+  const out = [];
+  let groups = [];
+  try {
+    groups = await readdir(SESSION_DIR, { withFileTypes: true });
+  } catch {
+    return out;
+  }
+  for (const group of groups) {
+    if (!group.isDirectory()) continue;
+    const dir = path.join(SESSION_DIR, group.name);
+    let files = [];
+    try {
+      files = await readdir(dir);
+    } catch {
+      continue;
+    }
+    for (const name of files) {
+      if (!name.endsWith(".jsonl")) continue;
+      const file = path.join(dir, name);
+      try {
+        const st = await stat(file);
+        const head = await readSessionHead(file);
+        if (!head) continue;
+        const title = head.title.replace(/\s+/g, " ").trim();
+        out.push({
+          id: head.header.id,
+          path: file,
+          cwd: head.header.cwd || "",
+          modified: st.mtimeMs,
+          title: title ? (title.length > 120 ? title.slice(0, 120) + "…" : title) : "(empty)",
+          current: head.header.id === currentSessionId,
+        });
+      } catch {}
+    }
+  }
+  out.sort((a, b) => b.modified - a.modified);
+  return out.slice(0, 200);
+}
+
+function isSessionPath(file) {
+  const resolved = path.resolve(String(file || ""));
+  return resolved.startsWith(SESSION_DIR + path.sep) && resolved.endsWith(".jsonl");
+}
+
+async function syncSessionId() {
+  try {
+    const state = await rpc({ type: "get_state" });
+    if (state.success && state.data?.sessionId) currentSessionId = state.data.sessionId;
+  } catch {}
+}
+
+async function handleSessions(req, res) {
+  try {
+    return json(res, 200, { ok: true, sessions: await listSessions(), currentSessionId });
+  } catch (e) {
+    return json(res, 500, { ok: false, error: String(e.message || e) });
+  }
+}
+
+async function handleSwitchSessions(req, res) {
+  let body;
+  try {
+    body = await readBody(req);
+  } catch (e) {
+    return json(res, 400, { ok: false, error: String(e.message || e) });
+  }
+  const file = String(body.path || "");
+  if (!isSessionPath(file)) return json(res, 400, { ok: false, error: "invalid session path" });
+  if (streaming) return json(res, 409, { ok: false, error: "a run is in progress" });
+  try {
+    await stat(file);
+    const result = await rpc({ type: "switch_session", sessionPath: file });
+    if (!result.success) return json(res, 400, { ok: false, error: result.error || "switch failed" });
+    if (result.data?.cancelled) return json(res, 409, { ok: false, error: "switch was cancelled" });
+    await syncSessionId();
+    return json(res, 200, { ok: true });
+  } catch (e) {
+    return json(res, 500, { ok: false, error: String(e.message || e) });
+  }
+}
+
+async function handleNewSession(req, res) {
+  if (streaming) return json(res, 409, { ok: false, error: "a run is in progress" });
+  try {
+    const result = await rpc({ type: "new_session" });
+    if (!result.success) return json(res, 400, { ok: false, error: result.error || "new session failed" });
+    if (result.data?.cancelled) return json(res, 409, { ok: false, error: "new session was cancelled" });
+    await syncSessionId();
+    return json(res, 200, { ok: true });
+  } catch (e) {
+    return json(res, 500, { ok: false, error: String(e.message || e) });
+  }
+}
+
+async function handleDeleteSession(req, res) {
+  let body;
+  try {
+    body = await readBody(req);
+  } catch (e) {
+    return json(res, 400, { ok: false, error: String(e.message || e) });
+  }
+  const file = String(body.path || "");
+  if (!isSessionPath(file)) return json(res, 400, { ok: false, error: "invalid session path" });
+  try {
+    const head = await readSessionHead(file);
+    if (!head) return json(res, 400, { ok: false, error: "not a session file" });
+    if (head.header.id === currentSessionId) {
+      return json(res, 409, { ok: false, error: "cannot delete the current session" });
+    }
+    await unlink(file);
+    return json(res, 200, { ok: true, deleted: file });
+  } catch (e) {
+    return json(res, 500, { ok: false, error: String(e.message || e) });
+  }
+}
+
+// ---------------------------------------------------------------- local commands
+
+const LOCAL_COMMANDS = new Set(["compact", "name", "thinking", "model", "session", "clone", "export"]);
+
+async function handleCommand(req, res) {
+  let body;
+  try {
+    body = await readBody(req);
+  } catch (e) {
+    return json(res, 400, { ok: false, error: String(e.message || e) });
+  }
+  const text = String(body.text || "").trim();
+  const match = /^\/([a-z]+)(?:\s+([\s\S]*))?$/.exec(text);
+  if (!match) return json(res, 400, { ok: false, error: "not a command" });
+  const name = match[1];
+  const rest = (match[2] || "").trim();
+  if (!LOCAL_COMMANDS.has(name)) return json(res, 400, { ok: false, error: `unknown command: /${name}` });
+
+  try {
+    if (name === "compact") {
+      const result = await rpc(rest ? { type: "compact", customInstructions: rest } : { type: "compact" }, 600000);
+      if (!result.success) throw new Error(result.error || "compact failed");
+      const d = result.data || {};
+      const range =
+        d.tokensBefore != null && d.estimatedTokensAfter != null
+          ? `: ${fmtCount(d.tokensBefore)} → ~${fmtCount(d.estimatedTokensAfter)} tokens`
+          : "";
+      return json(res, 200, { ok: true, note: `compacted${range}`, state: await stateForClient() });
+    }
+
+    if (name === "name") {
+      if (rest) {
+        const r = await rpc({ type: "set_session_name", name: rest });
+        if (!r.success) throw new Error(r.error || "rename failed");
+        return json(res, 200, { ok: true, note: `session name: ${rest}` });
+      }
+      const st = await rpc({ type: "get_state" });
+      const current = st.success && st.data?.sessionName;
+      return json(res, 200, { ok: true, note: current ? `session name: ${current}` : "session has no name" });
+    }
+
+    if (name === "thinking") {
+      const available = await rpc({ type: "get_available_thinking_levels" });
+      const levels = (available.success && available.data?.levels) || [];
+      const st = await rpc({ type: "get_state" });
+      const current = st.success ? st.data?.thinkingLevel : null;
+      if (!rest) {
+        return json(res, 200, { ok: true, note: `thinking: ${current || "?"} · levels: ${levels.join(" ")}` });
+      }
+      if (!levels.includes(rest)) throw new Error(`unknown level: ${rest} (${levels.join(", ")})`);
+      const r = await rpc({ type: "set_thinking_level", level: rest });
+      if (!r.success) throw new Error(r.error || "failed");
+      return json(res, 200, { ok: true, note: `thinking: ${rest}`, state: await stateForClient() });
+    }
+
+    if (name === "model") {
+      const st = await rpc({ type: "get_state" });
+      const current = st.success ? st.data?.model : null;
+      if (!rest) {
+        return json(res, 200, { ok: true, note: current ? `model: ${current.provider}/${current.id}` : "no model selected" });
+      }
+      let provider;
+      let modelId;
+      const slash = rest.indexOf("/");
+      if (slash > 0) {
+        provider = rest.slice(0, slash);
+        modelId = rest.slice(slash + 1);
+      } else {
+        const available = await rpc({ type: "get_available_models" });
+        const models = (available.success && available.data?.models) || [];
+        const hit =
+          models.find((m) => m.id === rest) ||
+          models.find((m) => m.id.endsWith("/" + rest)) ||
+          models.find((m) => m.name === rest);
+        if (!hit) throw new Error(`model not found: ${rest}`);
+        provider = hit.provider;
+        modelId = hit.id;
+      }
+      const r = await rpc({ type: "set_model", provider, modelId });
+      if (!r.success) throw new Error(r.error || "failed");
+      return json(res, 200, { ok: true, note: `model: ${provider}/${modelId}`, state: await stateForClient() });
+    }
+
+    if (name === "session") {
+      const r = await rpc({ type: "get_session_stats" });
+      if (!r.success) throw new Error(r.error || "failed");
+      const d = r.data || {};
+      const ctx = d.contextUsage;
+      const note =
+        `${d.assistantMessages || 0} replies · ${fmtCount(d.tokens?.total || 0)} tokens · ` +
+        `$${(Number(d.cost) || 0).toFixed(4)}` +
+        (ctx && ctx.percent != null ? ` · ctx ${ctx.percent}%` : "") +
+        ` · ${String(d.sessionId || "").slice(0, 8)}`;
+      return json(res, 200, { ok: true, note });
+    }
+
+    if (name === "export") {
+      const result = await rpc(rest ? { type: "export_html", outputPath: rest } : { type: "export_html" }, 120000);
+      if (!result.success) throw new Error(result.error || "export failed");
+      const path = result.data?.path || rest || "";
+      return json(res, 200, { ok: true, note: path ? `exported: ${path}` : "session exported" });
+    }
+
+    if (name === "clone") {
+      if (streaming) return json(res, 409, { ok: false, error: "a run is in progress" });
+      const r = await rpc({ type: "clone" });
+      if (!r.success) throw new Error(r.error || "failed");
+      if (r.data?.cancelled) throw new Error("clone was cancelled");
+      await syncSessionId();
+      return json(res, 200, { ok: true, note: "session cloned", reload: true });
+    }
+  } catch (e) {
+    return json(res, 400, { ok: false, error: String(e.message || e) });
+  }
+}
+
+// ---------------------------------------------------------------- HTTP
+
+function json(res, status, body) {
+  const data = JSON.stringify(body);
+  res.writeHead(status, {
+    "content-type": "application/json; charset=utf-8",
+    "cache-control": "no-store",
+    "content-length": Buffer.byteLength(data),
+  });
+  res.end(data);
+}
+
+function sameOrigin(req) {
+  const origin = req.headers.origin;
+  if (!origin) return true;
+  return origin === `http://127.0.0.1:${actualPort}` || origin === `http://localhost:${actualPort}`;
+}
+
+const MIME = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".woff2": "font/woff2",
+  ".woff": "font/woff",
+  ".ttf": "font/ttf",
+  ".svg": "image/svg+xml",
+  ".map": "application/json",
+};
+
+async function serveStatic(res, pathname) {
+  const rel = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
+  const file = path.resolve(PUBLIC_DIR, rel);
+  if (!file.startsWith(PUBLIC_DIR + path.sep)) return false;
+  let body;
+  try {
+    body = await readFile(file);
+  } catch {
+    return false;
+  }
+  if (rel === "index.html") {
+    body = Buffer.from(injectTheme(body.toString("utf8")));
+  }
+  const ext = path.extname(file);
+  res.writeHead(200, {
+    "content-type": MIME[ext] || "application/octet-stream",
+    // local tool: never let the browser pin an old UI
+    "cache-control": "no-store",
+  });
+  res.end(body);
+  return true;
+}
+
+function injectTheme(html) {
+  const vars = `:root{
+  --bg:${theme.bg};--bg-deep:${theme.bgDeep};--bg-raised:${theme.bgRaised};
+  --fg:${theme.fg};--dim:${theme.dim};--faint:${theme.faint};
+  --accent:${theme.accent};--sel:${theme.sel};--red:${theme.red};--green:${theme.green};
+  --mono:${FONT_STACK};
+}`;
+  return html.replace("/* THEME */", vars);
+}
+
+const BODY_LIMIT = 48 * 1024 * 1024;
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on("data", (chunk) => {
+      size += chunk.length;
+      if (size > BODY_LIMIT) {
+        reject(new Error("body too large"));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      try {
+        resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {});
+      } catch (e) {
+        reject(e);
+      }
+    });
+    req.on("error", reject);
+  });
+}
+
+async function handleSend(req, res) {
+  let body;
+  try {
+    body = await readBody(req);
+  } catch (e) {
+    return json(res, 400, { ok: false, error: String(e.message || e) });
+  }
+  const message = typeof body.text === "string" ? body.text.trim() : "";
+  const images = (Array.isArray(body.images) ? body.images : [])
+    .filter((img) => img && typeof img.data === "string" && /^image\/[a-z0-9.+-]+$/i.test(img.mimeType || ""))
+    .map((img) => ({ type: "image", data: img.data, mimeType: img.mimeType }));
+  if (!message && images.length === 0) return json(res, 400, { ok: false, error: "empty message" });
+
+  const command = { type: "prompt", message };
+  if (images.length) command.images = images;
+  if (streaming) command.streamingBehavior = "steer";
+  try {
+    const result = await rpc(command);
+    if (!result.success) return json(res, 400, { ok: false, error: result.error || "prompt failed" });
+    return json(res, 200, {
+      ok: true,
+      disposition: result.data?.disposition,
+      steer: Boolean(command.streamingBehavior),
+    });
+  } catch (e) {
+    return json(res, 500, { ok: false, error: String(e.message || e) });
+  }
+}
+
+async function handleStop(req, res) {
+  try {
+    const result = await rpc({ type: "abort" }, 10000);
+    return json(res, 200, { ok: true, aborted: result.success });
+  } catch (e) {
+    return json(res, 500, { ok: false, error: String(e.message || e) });
+  }
+}
+
+async function bootstrap(client) {
+  try {
+    const state = await rpc({ type: "get_state" });
+    const messages = await rpc({ type: "get_messages" });
+    const s = state.success ? state.data : {};
+    streaming = Boolean(s.isStreaming);
+    if (s.sessionId) currentSessionId = s.sessionId;
+    const sessionDir = (s.sessionId && (await sessionCwd(s.sessionId))) || CWD;
+    client.send({
+      type: "hello",
+      cwd: sessionDir,
+      home: homedir(),
+      instance: INSTANCE,
+      theme,
+      state: {
+        model: s.model || null,
+        thinkingLevel: s.thinkingLevel || null,
+        isStreaming: streaming,
+        sessionId: s.sessionId || null,
+      },
+      messages: (messages.success && messages.data?.messages) || [],
+    });
+  } catch (e) {
+    client.send({
+      type: "hello",
+      cwd: CWD,
+      home: homedir(),
+      instance: INSTANCE,
+      theme,
+      error: String(e.message || e),
+      state: {},
+      messages: [],
+    });
+  }
+  client.booting = false;
+  for (const payload of client.queue.splice(0)) client.send(payload);
+}
+
+const server = createServer(async (req, res) => {
+  const url = new URL(req.url, `http://${HOST}`);
+
+  if (req.method === "GET" && url.pathname === "/api/health") {
+    return json(res, 200, { ok: true, pid: process.pid, cwd: CWD, port: actualPort, viewers: clients.size });
+  }
+
+  if (req.method === "GET" && url.pathname === "/api/sessions") {
+    return handleSessions(req, res);
+  }
+
+  if (req.method === "GET" && url.pathname === "/api/models") {
+    try {
+      const [available, state] = [await rpc({ type: "get_available_models" }), await rpc({ type: "get_state" })];
+      const models = (available.success && available.data?.models) || [];
+      const current = state.success && state.data?.model ? `${state.data.model.provider}/${state.data.model.id}` : null;
+      return json(res, 200, {
+        ok: true,
+        current,
+        models: models.map((m) => ({
+          provider: m.provider,
+          id: m.id,
+          name: m.name || m.id,
+          contextWindow: m.contextWindow || 0,
+        })),
+      });
+    } catch (e) {
+      return json(res, 500, { ok: false, error: String(e.message || e) });
+    }
+  }
+
+  if (req.method === "GET" && url.pathname === "/api/thinking") {
+    try {
+      const [available, state] = [await rpc({ type: "get_available_thinking_levels" }), await rpc({ type: "get_state" })];
+      return json(res, 200, {
+        ok: true,
+        current: (state.success && state.data?.thinkingLevel) || null,
+        levels: (available.success && available.data?.levels) || [],
+      });
+    } catch (e) {
+      return json(res, 500, { ok: false, error: String(e.message || e) });
+    }
+  }
+
+  if (req.method === "GET" && url.pathname === "/api/commands") {
+    try {
+      const result = await rpc({ type: "get_commands" });
+      const commands = (result.success && result.data?.commands) || [];
+      return json(res, 200, {
+        ok: true,
+        commands: commands.map((c) => ({ name: c.name, description: c.description || "", source: c.source || "" })),
+      });
+    } catch (e) {
+      return json(res, 500, { ok: false, error: String(e.message || e) });
+    }
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/session/new") {
+    if (!sameOrigin(req)) return json(res, 403, { ok: false, error: "origin not allowed" });
+    return handleNewSession(req, res);
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/session/switch") {
+    if (!sameOrigin(req)) return json(res, 403, { ok: false, error: "origin not allowed" });
+    return handleSwitchSessions(req, res);
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/session/delete") {
+    if (!sameOrigin(req)) return json(res, 403, { ok: false, error: "origin not allowed" });
+    return handleDeleteSession(req, res);
+  }
+
+  if (req.method === "GET" && url.pathname === "/favicon.svg") {
+    // U+F120 (nf-fa-terminal) outline from JetBrainsMono Nerd Font, 1000 upem.
+    const svg =
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">` +
+      `<g transform="translate(8 8) scale(0.011561 -0.011561) translate(-519 -360)">` +
+      `<path d="${GLYPH_TERMINAL}" fill="#ffffff"/>` +
+      `</g></svg>`;
+    res.writeHead(200, { "content-type": "image/svg+xml", "cache-control": "no-store" });
+    return res.end(svg);
+  }
+
+  if (req.method === "GET" && url.pathname === "/api/events") {
+    res.writeHead(200, {
+      "content-type": "text/event-stream",
+      "cache-control": "no-cache, no-transform",
+      connection: "keep-alive",
+      "x-accel-buffering": "no",
+    });
+    res.write("retry: 1000\n\n");
+    const client = {
+      res,
+      booting: true,
+      queue: [],
+      send(payload) {
+        res.write(`data: ${JSON.stringify(payload)}\n\n`);
+      },
+    };
+    clients.add(client);
+    req.on("close", () => {
+      clients.delete(client);
+      res.end();
+    });
+    bootstrap(client);
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/command") {
+    if (!sameOrigin(req)) return json(res, 403, { ok: false, error: "origin not allowed" });
+    return handleCommand(req, res);
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/send") {
+    if (!sameOrigin(req)) return json(res, 403, { ok: false, error: "origin not allowed" });
+    return handleSend(req, res);
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/stop") {
+    if (!sameOrigin(req)) return json(res, 403, { ok: false, error: "origin not allowed" });
+    return handleStop(req, res);
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/quit") {
+    if (!sameOrigin(req)) return json(res, 403, { ok: false, error: "origin not allowed" });
+    json(res, 200, { ok: true });
+    setTimeout(() => shutdown(0), 150);
+    return;
+  }
+
+  if (req.method === "GET" || req.method === "HEAD") {
+    if (await serveStatic(res, decodeURIComponent(url.pathname))) return;
+  }
+
+  res.writeHead(404, { "content-type": "text/plain" });
+  res.end("not found");
+});
+
+setInterval(() => {
+  for (const c of clients) c.res.write(": ping\n\n");
+}, 20000).unref();
+
+let actualPort = PORT;
+
+function shutdown(code = 0) {
+  for (const c of clients) c.res.end();
+  clients.clear();
+  server.close();
+  try {
+    pi.stdin.end();
+  } catch {}
+  const force = setTimeout(() => {
+    try {
+      pi.kill("SIGKILL");
+    } catch {}
+    process.exit(code);
+  }, 2500);
+  force.unref();
+  pi.once("exit", () => process.exit(code));
+  setTimeout(() => process.exit(code), 3000).unref();
+}
+
+process.on("SIGTERM", () => shutdown(0));
+process.on("SIGINT", () => shutdown(0));
+process.on("SIGHUP", () => shutdown(0));
+
+server.on("error", (err) => {
+  if (err.code === "EADDRINUSE") console.error(`pib: port ${actualPort} in use`);
+  else console.error(err);
+  process.exit(1);
+});
+
+server.listen(actualPort, HOST, () => {
+  actualPort = server.address().port;
+  console.log(`pib: http://${HOST}:${actualPort}  (${CWD})`);
+});

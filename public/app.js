@@ -857,7 +857,7 @@
     const rate = S.rate ? `${Math.round(S.rate)} t/s` : "—";
     const think = S.thinking || "";
     const thinkColorValue = thinkColor(think);
-    const phase = S.dead ? "idle" : S.streaming ? (S.phase === "thinking" ? "thinking" : "running") : "idle";
+    const phase = S.dead ? "idle" : S.streaming ? S.phase || "running" : "idle";
     const running = phase !== "idle";
 
     statusLeft.innerHTML =
@@ -872,7 +872,6 @@
       (think
         ? `<span class="status-think"><span class="sep">·</span><span class="think-level${think === "max" ? " level-max" : ""}" style="--lv:${thinkColorValue}">${esc(THINK_LABEL[think] || think)}</span></span>`
         : "") +
-      (running ? '<span class="live">●</span>' : "") +
       (S.queued ? `<span class="queued">+${S.queued}</span>` : "");
     // Rebuilding innerHTML restarts CSS animations, so only replace it when it changes.
     if (statusRight._html !== rightHtml) {
@@ -885,15 +884,16 @@
   }
 
   // The model name is the run indicator: a breathing rainbow while the agent
-  // works, a per-character rainbow marquee while the model is thinking.
+  // works or thinks, a per-character rainbow marquee while it outputs text.
   function modelNameHtml(name, phase) {
-    if (phase !== "thinking") {
-      return `<span class="model${phase === "running" ? " running" : ""}">${esc(name)}</span>`;
+    if (phase !== "output") {
+      const breathe = phase === "running" || phase === "thinking" ? " breathe" : "";
+      return `<span class="model${breathe}">${esc(name)}</span>`;
     }
     const chars = Array.from(String(name))
       .map((ch, i) => `<span class="ch" style="--i:${i}">${esc(ch)}</span>`)
       .join("");
-    return `<span class="model thinking">${chars}</span>`;
+    return `<span class="model output">${chars}</span>`;
   }
 
   function applyTheme(t) {
@@ -1783,7 +1783,7 @@
     const idx = Number.isInteger(e.contentIndex) ? e.contentIndex : 0;
     const kind = e.type.startsWith("text") ? "text" : e.type.startsWith("thinking") ? "thinking" : e.type.startsWith("toolcall") ? "tool" : null;
     if (!kind) return;
-    S.phase = kind === "thinking" ? "thinking" : "running";
+    S.phase = kind === "thinking" ? "thinking" : kind === "text" ? "output" : "running";
 
     let b = msg.blocks[idx];
     if (e.type.endsWith("_start")) {

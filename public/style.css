@@ -519,13 +519,6 @@ body {
   gap: 7px;
 }
 
-#status-right .live {
-  margin-left: 2px;
-  color: var(--accent);
-  font-size: 9px;
-  line-height: 1;
-}
-
 #status-right .queued {
   color: var(--dim);
   font-size: 10px;
@@ -609,9 +602,9 @@ body {
 }
 
 /* Run indicator: the model name itself.
-   - running: the whole name breathes through the seven rainbow hues
-   - thinking: each character jumps hue in a stepped marquee (pixel-like) */
-#status-right .model.running {
+   - running / thinking: the whole name breathes through the seven rainbow hues
+   - output: each character jumps hue in a stepped marquee (pixel-like) */
+#status-right .model.breathe {
   animation:
     model-hue 7s linear infinite,
     model-breath 2.4s ease-in-out infinite;
@@ -639,11 +632,11 @@ body {
   }
 }
 
-#status-right .model.thinking {
+#status-right .model.output {
   white-space: pre;
 }
 
-#status-right .model.thinking .ch {
+#status-right .model.output .ch {
   display: inline-block;
   animation: char-hue 1.4s steps(1, end) infinite;
   animation-delay: calc(var(--i) * -0.2s);

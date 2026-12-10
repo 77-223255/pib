@@ -34,6 +34,7 @@
     dead: false,
     model: null,
     thinking: null,
+    phase: "idle",
     cwd: "",
     home: "",
     theme: null,
@@ -849,14 +850,15 @@
     const rate = S.rate ? `${Math.round(S.rate)} t/s` : "—";
     const think = S.thinking || "";
     const thinkColorValue = thinkColor(think);
-    const running = S.streaming && !S.dead;
+    const phase = S.dead ? "idle" : S.streaming ? (S.phase === "thinking" ? "thinking" : "running") : "idle";
+    const running = phase !== "idle";
 
     statusLeft.innerHTML =
       `<span class="status-cwd">${esc(shortenPath(S.cwd, 3))}</span>` +
       `<span class="status-ctx"><span class="sep">·</span><span class="ctx${window && pct > 70 ? " hot" : ""}">${ctx}</span></span>` +
       `<span class="status-rate"><span class="sep">·</span><span class="rate">${rate}</span></span>`;
-    statusRight.innerHTML =
-      `<span class="model">${esc(name)}</span>` +
+    const rightHtml =
+      modelNameHtml(name, phase) +
       (provider
         ? `<span class="status-provider"><span class="sep">·</span><span class="provider" style="color:${providerColor(provider)}">${esc(provider)}</span></span>`
         : "") +
@@ -865,9 +867,26 @@
         : "") +
       (running ? '<span class="live">●</span>' : "") +
       (S.queued ? `<span class="queued">+${S.queued}</span>` : "");
+    // Rebuilding innerHTML restarts CSS animations, so only replace it when it changes.
+    if (statusRight._html !== rightHtml) {
+      statusRight.innerHTML = rightHtml;
+      statusRight._html = rightHtml;
+    }
 
     stopBtn.hidden = !running;
     document.title = S.cwd ? currentFolder(S.cwd) : "~";
+  }
+
+  // The model name is the run indicator: a breathing rainbow while the agent
+  // works, a per-character rainbow marquee while the model is thinking.
+  function modelNameHtml(name, phase) {
+    if (phase !== "thinking") {
+      return `<span class="model${phase === "running" ? " running" : ""}">${esc(name)}</span>`;
+    }
+    const chars = Array.from(String(name))
+      .map((ch, i) => `<span class="ch" style="--i:${i}">${esc(ch)}</span>`)
+      .join("");
+    return `<span class="model thinking">${chars}</span>`;
   }
 
   function applyTheme(t) {
@@ -1654,6 +1673,7 @@
     S.thinking = d.state?.thinkingLevel || null;
     S.sessionId = d.state?.sessionId || null;
     S.streaming = Boolean(d.state?.isStreaming);
+    S.phase = S.streaming ? "running" : "idle";
     S.dead = false;
     S.turn = null;
     S.pendingUsers = [];
@@ -1717,6 +1737,7 @@
     if (message.role === "assistant") {
       push({ role: "assistant", blocks: blocksFrom(message.content || [], new Map()), live: true });
       S.streaming = true;
+      S.phase = "running";
       S.turn = { t0: performance.now(), est: 0 };
       updateStatus();
     }
@@ -1735,6 +1756,7 @@
     const idx = Number.isInteger(e.contentIndex) ? e.contentIndex : 0;
     const kind = e.type.startsWith("text") ? "text" : e.type.startsWith("thinking") ? "thinking" : e.type.startsWith("toolcall") ? "tool" : null;
     if (!kind) return;
+    S.phase = kind === "thinking" ? "thinking" : "running";
 
     let b = msg.blocks[idx];
     if (e.type.endsWith("_start")) {
@@ -1795,6 +1817,7 @@
   function onTool(rec, phase) {
     const b = findTool(rec.toolCallId);
     if (!b) return;
+    S.phase = "running";
     if (phase === "start") {
       if (rec.args) b.args = rec.args;
       if (rec.toolName) b.name = rec.toolName;
@@ -1835,10 +1858,12 @@
         return applyTheme(rec.theme);
       case "agent_start":
         S.streaming = true;
+        S.phase = "running";
         S.turn = { t0: performance.now(), est: 0 };
         return updateStatus();
       case "agent_settled": {
         S.streaming = false;
+        S.phase = "idle";
         S.turn = null;
         S.queued = 0;
         S.pending = [];
@@ -1887,6 +1912,7 @@
       case "dead":
         S.dead = true;
         S.streaming = false;
+        S.phase = "idle";
         updateStatus();
         return push({ role: "note", tone: "err", text: `pi exited${rec.code != null ? ` (code ${rec.code})` : ""}` });
       default:

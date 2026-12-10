@@ -75,5 +75,8 @@ Images, durations and errors from tool results are shown in the same block.
 - Sessions are pi's own, under `~/.pi/agent/sessions`.
 - Theme colors come from the current Omarchy theme (`colors.toml`); the font from `omarchy font
   current`. Context usage is grey, and red above 70% of the window.
+- The model name is the run indicator: while the agent works it breathes through the seven
+  rainbow hues, and while the model is thinking each character steps through them as a
+  per-character marquee. Idle, it is plain grey again.
 - Binds `127.0.0.1` only and checks the `Origin` header on POST. Optional environment:
   `PIB_PORT`, `PIB_MODEL`, `PIB_PROVIDER`, `PIB_NO_OPEN`.

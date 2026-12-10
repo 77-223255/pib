@@ -608,6 +608,58 @@ body {
   to { background-position: -100% 0; }
 }
 
+/* Run indicator: the model name itself.
+   - running: the whole name breathes through the seven rainbow hues
+   - thinking: each character jumps hue in a stepped marquee (pixel-like) */
+#status-right .model.running {
+  animation:
+    model-hue 7s linear infinite,
+    model-breath 2.4s ease-in-out infinite;
+}
+
+@keyframes model-hue {
+  0% { color: #ff5f56; }
+  14.28% { color: #ff9f43; }
+  28.57% { color: #ffd75f; }
+  42.85% { color: #7ec46a; }
+  57.14% { color: #6aa9ff; }
+  71.42% { color: #8a7bff; }
+  85.71% { color: #c78bff; }
+  100% { color: #ff5f56; }
+}
+
+@keyframes model-breath {
+  0%, 100% {
+    opacity: 0.62;
+    text-shadow: 0 0 2px currentColor;
+  }
+  50% {
+    opacity: 1;
+    text-shadow: 0 0 9px currentColor;
+  }
+}
+
+#status-right .model.thinking {
+  white-space: pre;
+}
+
+#status-right .model.thinking .ch {
+  display: inline-block;
+  animation: char-hue 1.4s steps(1, end) infinite;
+  animation-delay: calc(var(--i) * -0.2s);
+}
+
+@keyframes char-hue {
+  0% { color: #ff5f56; }
+  14.28% { color: #ff9f43; }
+  28.57% { color: #ffd75f; }
+  42.85% { color: #7ec46a; }
+  57.14% { color: #6aa9ff; }
+  71.42% { color: #8a7bff; }
+  85.71% { color: #c78bff; }
+  100% { color: #ff5f56; }
+}
+
 #status-right .cwd {
   color: var(--faint);
   overflow: hidden;

@@ -1087,8 +1087,11 @@ body {
   display: none;
 }
 
+/* Narrow screens: tok/s stays visible, but both readouts lose their baggage —
+   the context keeps just its percentage and the rate drops its unit. */
 @media (max-width: 900px) {
-  #status-left .status-rate {
+  #status .ctx-detail,
+  #status .rate-unit {
     display: none;
   }
 }

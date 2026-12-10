@@ -900,8 +900,14 @@
     const provider = model.provider || "";
     const window = Number(model.contextWindow) || 0;
     const pct = window ? Math.min(100, (S.contextTokens / window) * 100) : 0;
-    const ctx = window ? `${pct.toFixed(0)}% ${fmtTokens(S.contextTokens)}/${fmtTokens(window)}` : "—";
-    const rate = S.rate ? `${Math.round(S.rate)} t/s` : "—";
+    // The detail half of both readouts is dropped by CSS on narrow screens:
+    // context keeps only the percentage, and the rate keeps only its number.
+    const ctx = window
+      ? `<span class="ctx-pct">${pct.toFixed(0)}%</span><span class="ctx-detail"> ${fmtTokens(S.contextTokens)}/${fmtTokens(window)}</span>`
+      : "—";
+    const rate = S.rate
+      ? `<span class="rate-num">${Math.round(S.rate)}</span><span class="rate-unit"> t/s</span>`
+      : "—";
     const think = S.thinking || "";
     const phase = S.dead ? "idle" : S.streaming ? S.phase || "running" : "idle";
     const running = phase !== "idle";

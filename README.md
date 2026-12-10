@@ -11,10 +11,11 @@ Markdown, LaTeX, tool calls, images. No sidebar, no settings, no extra panels.
 ## Install
 
 ```bash
-npm install        # marked, katex, highlight.js — only needed to vendor the browser builds
-npm run vendor     # write them into public/vendor
 npm link           # expose the `pib` command
 ```
+
+The browser builds (marked, KaTeX, highlight.js) are committed under `public/vendor`, so running pib
+needs no dependencies. To rebuild them: `npm install && npm run vendor`.
 
 ## Run
 

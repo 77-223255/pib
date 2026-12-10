@@ -1,7 +1,7 @@
 // Copies the browser build of marked and KaTeX into public/vendor.
 // Run after npm install: npm run vendor
 import { build } from "esbuild";
-import { cp, mkdir, copyFile } from "node:fs/promises";
+import { mkdir, copyFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -13,7 +13,13 @@ await mkdir(out, { recursive: true });
 await copyFile(path.join(nm, "marked/lib/marked.umd.js"), path.join(out, "marked.js"));
 await copyFile(path.join(nm, "katex/dist/katex.min.js"), path.join(out, "katex.min.js"));
 await copyFile(path.join(nm, "katex/dist/katex.min.css"), path.join(out, "katex.min.css"));
-await cp(path.join(nm, "katex/dist/fonts"), path.join(out, "fonts"), { recursive: true });
+// Only woff2: every browser pib targets supports it, and it is half the weight.
+const fontDir = path.join(out, "fonts");
+await mkdir(fontDir, { recursive: true });
+for (const name of await readdir(path.join(nm, "katex/dist/fonts"))) {
+  if (!name.endsWith(".woff2")) continue;
+  await copyFile(path.join(nm, "katex/dist/fonts", name), path.join(fontDir, name));
+}
 await build({
   entryPoints: [path.join(root, "scripts/highlight-entry.js")],
   bundle: true,

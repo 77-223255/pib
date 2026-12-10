@@ -11,17 +11,15 @@
     "vendor": "node scripts/vendor.mjs",
     "start": "node server.mjs"
   },
-  "dependencies": {
-    "highlight.js": "^11.12.0",
-    "katex": "^0.19.1",
-    "marked": "^18.4.1"
-  },
   "engines": {
     "node": ">=22.19.0"
   },
   "license": "MIT",
   "devDependencies": {
-    "esbuild": "^0.28.2"
+    "esbuild": "^0.28.2",
+    "highlight.js": "^11.12.0",
+    "katex": "^0.19.1",
+    "marked": "^18.4.1"
   },
   "author": "Enze Shi",
   "repository": {

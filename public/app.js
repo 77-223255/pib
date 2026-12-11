@@ -222,12 +222,9 @@
       // Fenced code is the thing most often wanted in an editor, so every
       // block carries its own copy control.
       code(token) {
-        const lang = String(token.lang || "").trim().split(/\s+/)[0];
+        const lang = String(token.lang || "").trim().split(/\s+/)[0].toLowerCase();
         const cls = lang ? ` class="language-${esc(lang)}"` : "";
-        return (
-          `<div class="cb"><pre><code${cls}>${esc(token.text)}</code></pre>` +
-          `<button class="copy" type="button" title="copy">copy</button></div>`
-        );
+        return copyBlock(`<pre><code${cls}>${esc(token.text)}</code></pre>`, lang);
       },
       // A click on a link must not navigate the chat away; open it in a tab.
       link(token) {
@@ -554,7 +551,7 @@
     java: "java", kt: "kotlin", kts: "kotlin", rb: "ruby", php: "php",
     sh: "bash", bash: "bash", zsh: "bash", fish: "bash",
     json: "json", jsonc: "json", yaml: "yaml", yml: "yaml", toml: "ini", ini: "ini",
-    md: "markdown", markdown: "markdown", html: "xml", htm: "xml", xml: "xml", svg: "xml",
+    md: "markdown", markdown: "markdown", html: "html", htm: "html", xml: "xml", svg: "xml",
     css: "css", scss: "scss", sql: "sql", lua: "lua", swift: "swift", dart: "dart",
     ex: "elixir", exs: "elixir", erl: "erlang", hs: "haskell", clj: "clojure",
     nix: "nix", vim: "vim", diff: "diff", patch: "diff",
@@ -601,25 +598,46 @@
     const body = lines
       .map((l) => `<span class="d-${l.t === "+" ? "add" : l.t === "-" ? "del" : "ctx"}">${esc(l.t + l.s)}</span>`)
       .join("\n");
-    return copyable(`<pre class="diff">${body}</pre>`);
+    return copyBlock(`<pre class="diff">${body}</pre>`, "diff");
   }
 
   function codeHtml(text, lang, details) {
     const s = cleanOutput(text, details);
     if (!s) return "";
     const cls = lang ? ` class="language-${lang}"` : "";
-    return copyable(`<pre class="tool-code"><code${cls}>${esc(s)}</code></pre>`);
+    return copyBlock(`<pre class="tool-code"><code${cls}>${esc(s)}</code></pre>`, lang);
   }
 
-  function copyable(html) {
+  // A block says what it is on its top border — the label comes from the fence,
+  // the file extension, or a cheap sniff of the text, and `text` is what is
+  // left. Same pattern as GitHub's code header and Shiki's header transformer.
+  function copyBlock(html, label) {
     const text = html.replace(/<[^>]*>/g, "");
     if (!text.trim()) return "";
-    return `<div class="cb">${html}<button class="copy" type="button" title="copy">copy</button></div>`;
+    const name = String(label || "text").toLowerCase();
+    return (
+      `<div class="cb"><div class="cb-h"><span class="lang">${esc(name)}</span>` +
+      `<button class="copy" type="button" title="copy">copy</button></div>${html}</div>`
+    );
+  }
+
+  function sniffLang(text) {
+    const t = String(text || "").trim();
+    if (!t || t.length > 200000) return "";
+    if ((t[0] === "{" || t[0] === "[") && t.length > 1) {
+      try {
+        JSON.parse(t);
+        return "json";
+      } catch {}
+    }
+    if (t.startsWith("<?xml")) return "xml";
+    if (/^<([a-z][\w:-]*)[\s>/]/i.test(t) && /<\/[a-z][\w:-]*>/i.test(t)) return "xml";
+    return "";
   }
 
   function outputHtml(b) {
     const text = cleanOutput(b.output, b.details);
-    return text ? copyable(`<pre class="tool-o">${esc(text)}</pre>`) : "";
+    return text ? copyBlock(`<pre class="tool-o">${esc(text)}</pre>`, sniffLang(text)) : "";
   }
 
   function outputLines(b) {
@@ -703,7 +721,8 @@
     } else if (PLAIN_OUTPUT.has(name)) body = outputHtml(b);
     else {
       const argText = args && Object.keys(args).length ? JSON.stringify(args, null, 2) : "";
-      const argsBlock = argText && argText !== "{}" ? `<pre class="tool-code tool-args">${esc(argText)}</pre>` : "";
+      const argsBlock =
+        argText && argText !== "{}" ? copyBlock(`<pre class="tool-code tool-args">${esc(argText)}</pre>`, "json") : "";
       body = argsBlock + outputHtml(b);
     }
     const state = b.running ? " running" : b.isError ? " err" : " ok";

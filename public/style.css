@@ -189,59 +189,77 @@ body {
   font-size: inherit;
 }
 
-/* A copy control floats over the corner of every code and output block; the
-   block keeps room for it so the first line is never underneath. */
-.cb {
-  position: relative;
+/* A block names its format on its top border and hands its text back from the
+   same line; code, output and diffs all get the same header. */
+.cb-h {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6em;
+  font-size: 0.74em;
+  line-height: 1.7;
+  color: var(--dim);
 }
 
-.cb > pre {
-  padding-right: 3.4em;
+.cb-h .lang {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.cb > .copy {
-  position: absolute;
-  top: 0.3em;
-  right: 0.3em;
-  padding: 0 0.3em;
+.cb-h .copy {
+  flex: 0 0 auto;
+  padding: 0 0.2em;
   font-family: inherit;
-  font-size: 0.72em;
-  line-height: 1.6;
-  color: var(--faint);
-  background: color-mix(in srgb, var(--bg-deep) 80%, transparent);
+  font-size: 1em;
+  color: var(--dim);
+  background: none;
   border: 0;
-  border-radius: 3px;
-  opacity: 0;
   cursor: pointer;
-  transition:
-    opacity 0.12s ease,
-    color 0.12s ease;
+  transition: color 0.12s ease;
 }
 
-.cb:hover > .copy,
-.cb > .copy:focus-visible,
-.cb > .copy.done,
-.cb > .copy.failed {
-  opacity: 1;
-}
-
-.cb > .copy:hover {
+.cb-h .copy:hover {
   color: var(--fg);
 }
 
-.cb > .copy.done {
+.cb-h .copy.done {
   color: var(--green);
 }
 
-.cb > .copy.failed {
+.cb-h .copy.failed {
   color: var(--red);
 }
 
+.md .cb {
+  margin: 0.6em 0;
+}
+
+.md .cb-h {
+  padding: 0.15em 0.85em 0;
+  background: var(--bg-deep);
+  border-left: 2px solid var(--sel);
+}
+
+.md .cb pre {
+  margin: 0;
+}
+
+.tool .cb {
+  margin: 0.4em 0 0;
+}
+
+.tool .cb pre {
+  margin: 0;
+}
+
 @media (pointer: coarse) {
-  .cb > .copy {
-    padding: 0.1em 0.45em;
+  .cb-h {
     font-size: 0.8em;
-    opacity: 0.85;
+    line-height: 2.2;
+  }
+  .cb-h .copy {
+    padding: 0 0.5em;
   }
 }
 

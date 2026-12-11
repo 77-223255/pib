@@ -722,28 +722,33 @@ button.tool-h .tool-status {
   background: var(--syn-red);
 }
 
-/* Running: the filled part is drawn as a ribbon whose edges are a sine, so the
-   line undulates and the track underneath cannot show through it. Idle, it is
-   the plain two-pixel line. */
-#progress-wave {
+/* Running: the line stays plain, and one block at its head blinks like the
+   cursor of the terminal this page imitates. Nothing moves, nothing fades. */
+#progress-head {
   position: absolute;
   top: -2px;
   left: 0;
+  width: 3px;
   height: 6px;
-  color: var(--syn-green);
-  pointer-events: none;
+  background: var(--syn-green);
 }
 
-#progress.warn #progress-wave {
-  color: var(--syn-yellow);
+#progress.live #progress-head {
+  animation: blink 1s steps(2, jump-none) infinite;
 }
 
-#progress.hot #progress-wave {
-  color: var(--syn-red);
+#progress.warn #progress-head {
+  background: var(--syn-yellow);
 }
 
-#progress-wave svg {
-  display: block;
+#progress.hot #progress-head {
+  background: var(--syn-red);
+}
+
+@keyframes blink {
+  50% {
+    opacity: 0.1;
+  }
 }
 
 #composer .wrap {
@@ -991,24 +996,23 @@ button.tool-h .tool-status {
    the newest line. */
 #jump {
   position: fixed;
-  top: max(10px, env(safe-area-inset-top, 0px));
+  top: max(6px, env(safe-area-inset-top, 0px));
   left: 50%;
   z-index: 5;
-  width: 2.2em;
-  height: 2.2em;
-  padding: 0;
+  padding: 0 0.4em;
   transform: translateX(-50%);
-  border: 1px solid var(--sel);
-  border-radius: 50%;
-  background: color-mix(in srgb, var(--bg-raised) 88%, transparent);
+  border: 0;
+  background: none;
   color: #fff;
   font: inherit;
-  line-height: 1;
+  font-size: 1.15rem;
+  line-height: 1.2;
+  text-shadow: 0 0 4px var(--bg), 0 0 8px var(--bg);
   cursor: pointer;
 }
 
 #jump:hover {
-  background: var(--sel);
+  color: var(--accent);
 }
 
 /* ----- slash completion ----- */

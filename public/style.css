@@ -437,8 +437,10 @@ body {
   --hue: var(--accent);
   margin: 0;
   padding: 0.4em 0.8em 0.5em;
-  background: color-mix(in srgb, var(--syn-green) 24%, var(--bg));
-  background: hsl(from var(--syn-green) h calc(s * 0.7) 21%);
+  /* Done keeps the tool's own hue, dimmed almost to the background: the bar
+     still says which tool ran, the running one and the red one stand out. */
+  background: color-mix(in srgb, var(--hue) 20%, var(--bg));
+  background: hsl(from var(--hue) h calc(s * 0.35) 13%);
 }
 
 .tool.running {

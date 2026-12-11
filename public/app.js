@@ -1135,22 +1135,41 @@
     return commandsPromise;
   }
 
-  function renderSlash() {
-    if (!C.open) {
-      slash.hidden = true;
+  // The three panels are the same list: rows, one highlighted, an empty or
+  // loading line, and an error under it.
+  function renderPanel(cfg) {
+    if (cfg.before) cfg.before();
+    if (!cfg.open) {
+      cfg.root.hidden = true;
       return;
     }
-    slash.hidden = false;
-    slashList.innerHTML = C.items
-      .map(
-        (c, i) =>
-          `<div class="slash-row${i === C.index ? " sel" : ""}">` +
-          `<span class="cmd">${esc(c.name)}</span>` +
-          `</div>`,
-      )
-      .join("");
-    const row = slashList.children[C.index];
-    if (row) row.scrollIntoView({ block: "nearest" });
+    cfg.root.hidden = false;
+    if (cfg.loading) {
+      cfg.list.innerHTML = `<div class="${cfg.rowClass} empty">loading…</div>`;
+    } else if (!cfg.items.length) {
+      cfg.list.innerHTML = `<div class="${cfg.rowClass} empty">${esc(cfg.error || cfg.empty)}</div>`;
+    } else {
+      cfg.list.innerHTML = cfg.items.map(cfg.row).join("");
+      const selected = cfg.list.children[cfg.index];
+      if (selected) selected.scrollIntoView({ block: "nearest" });
+    }
+    if (cfg.msg) {
+      cfg.msg.hidden = !cfg.error;
+      cfg.msg.textContent = cfg.error || "";
+    }
+  }
+
+  function renderSlash() {
+    renderPanel({
+      open: C.open,
+      root: slash,
+      list: slashList,
+      rowClass: "slash-row",
+      items: C.items,
+      index: C.index,
+      empty: "",
+      row: (c, i) => `<div class="slash-row${i === C.index ? " sel" : ""}"><span class="cmd">${esc(c.name)}</span></div>`,
+    });
   }
 
   // Typing is still the fast path, but a phone can also just tap the command.
@@ -1555,44 +1574,31 @@
   }
 
   function renderPicker() {
-    if (!P.open) {
-      picker.hidden = true;
-      return;
-    }
-    picker.hidden = false;
-    if (P.loading) {
-      pickerList.innerHTML = '<div class="pick-row empty">loading…</div>';
-      pickerMsg.hidden = true;
-      return;
-    }
-    if (!P.items.length) {
-      pickerList.innerHTML = `<div class="pick-row empty">${esc(P.error || (P.query ? "no match" : "nothing to pick"))}</div>`;
-      pickerMsg.hidden = true;
-      return;
-    }
-    pickerList.innerHTML = P.items
-      .map((it, i) => {
-        const selected = i === P.index;
-        if (P.kind === "model") {
-          return (
-            `<div class="pick-row${selected ? " sel" : ""}${it.current ? " current" : ""}">` +
-            `<span class="prov" style="color:${providerColor(it.provider)}">${esc(it.provider)}</span>` +
-            `<span class="id">${esc(it.id)}</span>` +
-            `<span class="meta">${esc(it.name)}${it.ctx ? ` · ${fmtTokens(it.ctx)}` : ""}</span>` +
-            `</div>`
-          );
-        }
+    renderPanel({
+      open: P.open,
+      root: picker,
+      list: pickerList,
+      msg: pickerMsg,
+      rowClass: "pick-row",
+      loading: P.loading,
+      error: P.error,
+      empty: P.query ? "no match" : "nothing to pick",
+      items: P.items,
+      index: P.index,
+      row: (it, i) => {
+        const cls = `pick-row${i === P.index ? " sel" : ""}${it.current ? " current" : ""}`;
+        if (P.kind !== "model") return `<div class="${cls}"><span class="label">${esc(it.label)}</span></div>`;
         return (
-          `<div class="pick-row${selected ? " sel" : ""}${it.current ? " current" : ""}">` +
-          `<span class="label">${esc(it.label)}</span></div>`
+          `<div class="${cls}">` +
+          `<span class="prov" style="color:${providerColor(it.provider)}">${esc(it.provider)}</span>` +
+          `<span class="id">${esc(it.id)}</span>` +
+          `<span class="meta">${esc(it.name)}${it.ctx ? ` · ${fmtTokens(it.ctx)}` : ""}</span>` +
+          `</div>`
         );
-      })
-      .join("");
-    const row = pickerList.children[P.index];
-    if (row) row.scrollIntoView({ block: "nearest" });
-    pickerMsg.hidden = !P.error;
-    pickerMsg.textContent = P.error || "";
+      },
+    });
   }
+
 
   function closePicker(refocus = true) {
     P.open = false;
@@ -1666,39 +1672,34 @@
   }
 
   function renderResume() {
-    overlay.classList.toggle("scope-cwd", R.scope === "cwd");
-    if (R.loading) {
-      resumeList.innerHTML = '<div class="resume-row empty">loading…</div>';
-      resumeMsg.hidden = true;
-      resumeMsg.textContent = "";
-      return;
-    }
-    if (!R.items.length) {
-      resumeList.innerHTML = `<div class="resume-row empty">${esc(R.error || "no sessions")}</div>`;
-      resumeMsg.hidden = true;
-      resumeMsg.textContent = "";
-      return;
-    }
-    resumeList.innerHTML = R.items
-      .map((s, i) => {
-        const selected = i === R.index;
-        const del = R.pendingDelete === s.path;
+    renderPanel({
+      open: true,
+      root: overlay,
+      list: resumeList,
+      msg: resumeMsg,
+      rowClass: "resume-row",
+      loading: R.loading,
+      error: R.error,
+      empty: "no sessions",
+      items: R.items,
+      index: R.index,
+      before: () => overlay.classList.toggle("scope-cwd", R.scope === "cwd"),
+      row: (s, i) => {
+        const cls =
+          `resume-row${i === R.index ? " sel" : ""}` +
+          `${R.pendingDelete === s.path ? " confirm" : ""}${s.current ? " current" : ""}`;
         return (
-          `<div class="resume-row${selected ? " sel" : ""}${del ? " confirm" : ""}${s.current ? " current" : ""}">` +
+          `<div class="${cls}">` +
           `<span class="when">${esc(fmtWhen(s.modified))}</span>` +
           `<span class="dir">${esc(shortenPath(s.cwd))}</span>` +
           `<span class="title">${esc(s.title)}</span>` +
           (s.current ? "" : `<span class="resume-del" role="button" aria-label="delete session">×</span>`) +
           `</div>`
         );
-      })
-      .join("");
-    resumeMsg.hidden = !R.error;
-    resumeMsg.textContent = R.error || "";
-    resumeMsg.classList.toggle("err", Boolean(R.error));
-    const row = resumeList.children[R.index];
-    if (row) row.scrollIntoView({ block: "nearest" });
+      },
+    });
   }
+
 
   function applyResumeFilter() {
     R.items = R.scope === "all" ? R.all.slice() : R.all.filter((s) => s.cwd === S.cwd);

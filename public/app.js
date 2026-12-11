@@ -849,9 +849,13 @@
     // A running tool emits updates whose only visible effect is a line count
     // that is not on screen while the bar is folded: rebuilding the message 20
     // times a second restarts its pulse and makes the bar flicker.
-    if (html === node._html) return;
-    node._html = html;
-    node.innerHTML = html;
+    if (html !== node._html) {
+      node._html = html;
+      node.innerHTML = html;
+    }
+    // Highlighting is not part of the HTML: the last frame of a streaming
+    // message can be byte-identical to the finished one, and this is the paint
+    // that has to colour it.
     if (msg.role !== "assistant" || !msg.live) highlightIn(node);
   }
 

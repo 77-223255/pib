@@ -475,9 +475,6 @@ body {
   color: var(--dim);
 }
 
-.think.live .think-h .name {
-  animation: pulse 1.6s ease-in-out infinite;
-}
 
 /* The numbers close the row on the right, in the tool bars' own voice: the
    duration bright, the count dim. */
@@ -610,13 +607,6 @@ button.tool-h .tool-status {
   color: var(--fg);
 }
 
-/* A running call is a pulsing name, exactly like a live thinking row, and it
-   starts at the bright half of the breath so the first frame already reads. */
-.tool.running .tool-h .name {
-  animation: pulse 1.6s ease-in-out infinite;
-  animation-delay: -0.8s;
-}
-
 .tool-o {
   margin: 0.4em 0 0;
   color: var(--dim);
@@ -701,16 +691,6 @@ button.tool-h .tool-status {
 
 .note.err {
   color: var(--red);
-}
-
-@keyframes pulse {
-  0%,
-  100% {
-    opacity: 0.45;
-  }
-  50% {
-    opacity: 1;
-  }
 }
 
 /* ----- composer ----- */

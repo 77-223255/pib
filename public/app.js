@@ -638,8 +638,12 @@
       const d = b.durationMs >= 1000 ? (b.durationMs / 1000).toFixed(1) + "s" : Math.round(b.durationMs) + "ms";
       out += `<span class="dur">${d}</span>`;
     }
-    const lines = outputLines(b);
-    if (lines > 1) out += `<span class="lines">${lines}</span>`;
+    // The count is for the finished call; while it runs it would change under
+    // the bar's own label every few frames.
+    if (!b.running) {
+      const lines = outputLines(b);
+      if (lines > 1) out += `<span class="lines">${lines}</span>`;
+    }
     return out;
   }
 
@@ -820,23 +824,30 @@
 
   function paint(node, msg) {
     node._msg = msg;
+    let html;
     if (msg.role === "user") {
-      node.innerHTML =
+      html =
         `<div class="user"><div class="txt">` +
         `<div class="utext">${esc(msg.text)}</div>` +
         (msg.images && msg.images.length ? `<div class="msg-imgs">${imagesHtml(msg.images)}</div>` : "") +
         `</div></div>`;
     } else if (msg.role === "note") {
-      node.innerHTML = `<div class="note${msg.tone === "err" ? " err" : ""}">${esc(msg.text)}</div>`;
+      html = `<div class="note${msg.tone === "err" ? " err" : ""}">${esc(msg.text)}</div>`;
     } else if (msg.role === "summary" || msg.role === "custom") {
-      node.innerHTML =
+      html =
         `<div class="note ${msg.role}"><span class="note-label">${esc(msg.label)}</span>` +
         `${esc(msg.text)}` +
         (msg.images && msg.images.length ? `<div class="msg-imgs">${imagesHtml(msg.images)}</div>` : "") +
         `</div>`;
     } else {
-      node.innerHTML = assistantHtml(msg);
+      html = assistantHtml(msg);
     }
+    // A running tool emits updates whose only visible effect is a line count
+    // that is not on screen while the bar is folded: rebuilding the message 20
+    // times a second restarts its pulse and makes the bar flicker.
+    if (html === node._html) return;
+    node._html = html;
+    node.innerHTML = html;
     if (msg.role !== "assistant" || !msg.live) highlightIn(node);
   }
 

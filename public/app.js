@@ -817,7 +817,7 @@
     }
     dirty.clear();
     if (S.streaming) updateStatus();
-    if (pinned) pinBottom();
+    if (pinned && !scrolling()) pinBottom();
     updateJump();
   }
 
@@ -838,8 +838,23 @@
 
   function pinBottom() {
     logEl.scrollTop = logEl.scrollHeight;
-    stick = true;
   }
+
+  // While a finger or a wheel is on the transcript, the newest line is not the
+  // reader's problem: pinning to it in the middle of a gesture drags the
+  // transcript back under the hand and the page shudders in place.
+  let gesture = 0;
+  function gestureBegins() {
+    clearTimeout(gesture);
+    gesture = -1;
+  }
+  function gestureEnds() {
+    clearTimeout(gesture);
+    gesture = setTimeout(() => {
+      gesture = 0;
+    }, 160);
+  }
+  const scrolling = () => gesture !== 0;
 
   // Everything stays in S.messages (the session file has it all); only the
   // newest part is kept in the page. The limit is the weight of the rendered
@@ -875,7 +890,7 @@
     S.messages.push(msg);
     paint(node, msg);
     trimTranscript();
-    if (pinned) pinBottom();
+    if (pinned && !scrolling()) pinBottom();
     return msg;
   }
 
@@ -901,6 +916,7 @@
     transcript.appendChild(frag);
     trimTranscript();
     renderQueued();
+    stick = true;
     pinBottom();
     updateJump();
   }
@@ -1281,6 +1297,7 @@
     const bubble = isQueued ? null : push({ role: "user", text, images: entry.images });
     renderQueued();
     updateStatus();
+    stick = true;
     pinBottom();
     const restoreComposer = () => {
       input.value = typed;
@@ -2459,6 +2476,18 @@
     }, 1200);
   });
 
+  logEl.addEventListener("touchstart", gestureBegins, { passive: true });
+  logEl.addEventListener("touchend", gestureEnds, { passive: true });
+  logEl.addEventListener("touchcancel", gestureEnds, { passive: true });
+  logEl.addEventListener(
+    "wheel",
+    () => {
+      gestureBegins();
+      gestureEnds();
+    },
+    { passive: true },
+  );
+
   logEl.addEventListener(
     "scroll",
     () => {
@@ -2474,11 +2503,12 @@
   // Images and expanding tool boxes grow the transcript after the frame is
   // painted; keep the view on the newest line if that is where the reader is.
   new ResizeObserver(() => {
-    if (stick) pinBottom();
+    if (stick && !scrolling()) pinBottom();
     else updateJump();
   }).observe(transcript);
 
   jumpBtn.addEventListener("click", () => {
+    stick = true;
     pinBottom();
     updateJump();
     input.focus({ preventScroll: true });

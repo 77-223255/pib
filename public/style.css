@@ -506,17 +506,25 @@ body {
    failed, the way pi's terminal blocks change state. */
 .tool {
   --hue: var(--syn-grey);
-  margin: 0;
-  padding: 0.4em var(--inset) 0.5em;
   /* One brightness for every call: the hue says which tool it was, the text
      says what it is doing. A running bar is not louder than a finished one. */
-  background: color-mix(in srgb, var(--hue) 30%, var(--bg));
-  background: hsl(from var(--hue) h calc(s * 0.6) 20%);
+  --wash: color-mix(in srgb, var(--hue) 30%, var(--bg));
+  --wash: hsl(from var(--hue) h calc(s * 0.6) 20%);
+  margin: 0;
+  padding: 0.4em var(--inset) 0.5em;
+  background: var(--wash);
+  /* Two bars stacked have no margin between them, and at fractional device
+     pixels their two edges can antialias against the page and leave a
+     hairline. The bar paints one pixel higher than it measures, so the bar
+     below always covers the boundary rather than sharing it. */
+  box-shadow: 0 -1px 0 0 var(--wash);
 }
 
 .tool.err {
-  background: color-mix(in srgb, var(--syn-red) 30%, var(--bg));
-  background: hsl(from var(--syn-red) h calc(s * 0.6) 20%);
+  --wash: color-mix(in srgb, var(--syn-red) 30%, var(--bg));
+  --wash: hsl(from var(--syn-red) h calc(s * 0.6) 20%);
+  background: var(--wash);
+  box-shadow: 0 -1px 0 0 var(--wash);
 }
 
 .tool.err .name {

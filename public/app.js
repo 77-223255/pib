@@ -771,10 +771,6 @@
     return text ? text.split("\n").length : 0;
   }
 
-  function isLongText(text) {
-    return text.length > 3000 || text.split("\n").length > 30;
-  }
-
   function lastIndexOfKind(blocks, kind) {
     for (let i = (blocks || []).length - 1; i >= 0; i--) if (blocks[i].kind === kind) return i;
     return -1;
@@ -805,15 +801,7 @@
       const b = blocks[i];
       if (b.kind === "text") {
         if (!b.text) continue;
-        // An answer longer than a screen is folded once it stops streaming;
-        // reading it starts with a tap, not with a scroll.
-        if (!msg.live && !b.open && isLongText(b.text)) {
-          out +=
-            `<div class="fold"><div class="md">${md(b.text)}</div>` +
-            `<button class="fold-h" type="button" data-i="${i}">more</button></div>`;
-        } else {
-          out += `<div class="md">${md(b.text)}</div>`;
-        }
+        out += `<div class="md">${md(b.text)}</div>`;
       } else if (b.kind === "thinking") {
         if (!b.text) continue;
         out += thinkHtml(b, i, i === thinkingAt);
@@ -2502,12 +2490,12 @@
   }
 
   logEl.addEventListener("click", (event) => {
-    const head = event.target.closest(".think-h, .tool-h, .fold-h");
+    const head = event.target.closest(".think-h, .tool-h");
     if (!head) return;
     const msg = head.closest(".msg")?._msg;
     const b = msg && msg.blocks && msg.blocks[Number(head.dataset.i)];
     if (!b) return;
-    const want = head.classList.contains("think-h") ? "thinking" : head.classList.contains("tool-h") ? "tool" : "text";
+    const want = head.classList.contains("think-h") ? "thinking" : "tool";
     if (b.kind !== want) return;
     b.open = !b.open;
     schedule(msg);

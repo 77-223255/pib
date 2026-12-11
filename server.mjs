@@ -127,6 +127,7 @@ const clients = new Set();
 // A page that stopped reading (a phone asleep, a tunnel that dropped without a
 // FIN) would otherwise take an entire run's output into this process's memory.
 const MAX_BACKLOG = 4 * 1024 * 1024;
+const HISTORY_BUDGET = 1500 * 1000;
 
 function dropClient(client) {
   if (client.closed) return;
@@ -912,6 +913,20 @@ async function bootstrap(client) {
   try {
     const state = await rpc({ type: "get_state" });
     const messages = await rpc({ type: "get_messages" });
+    // A session that has run all day is megabytes of history, and every page
+    // load pays for all of it. Keep the newest part that fits and say how much
+    // was left behind; the terminal still has everything.
+    const all = (messages.success && messages.data?.messages) || [];
+    const kept = [];
+    let bytes = 0;
+    for (let i = all.length - 1; i >= 0; i--) {
+      const size = JSON.stringify(all[i]).length + 2;
+      if (kept.length && bytes + size > HISTORY_BUDGET) break;
+      kept.push(all[i]);
+      bytes += size;
+    }
+    kept.reverse();
+    const omittedCount = all.length - kept.length;
     clearTimeout(early);
     const s = state.success ? state.data : {};
     streaming = Boolean(s.isStreaming);
@@ -936,9 +951,11 @@ async function bootstrap(client) {
         sessionId: s.sessionId || null,
         pendingMessageCount: s.pendingMessageCount || 0,
       },
-      messages: (messages.success && messages.data?.messages) || [],
+      messages: kept,
+      omitted: omittedCount,
     });
     events = replay.slice();
+    client.ready = true;
     if (events.length) client.send({ type: "replay", events });
   } catch (e) {
     clearTimeout(early);
@@ -1070,6 +1087,10 @@ async function route(req, res) {
       booting: true,
       closed: false,
       queue: [],
+      // The first payload is the history, and a long session is a few
+      // megabytes: it is slow, not stuck. Only a client that falls behind
+      // after its hello is a client whose socket died without telling us.
+      ready: false,
       send(payload) {
         if (this.closed) return;
         try {
@@ -1078,7 +1099,7 @@ async function route(req, res) {
           dropClient(this);
           return;
         }
-        if (res.writableLength > MAX_BACKLOG) dropClient(this);
+        if (this.ready && res.writableLength > MAX_BACKLOG) dropClient(this);
       },
     };
     clients.add(client);

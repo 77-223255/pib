@@ -1922,6 +1922,7 @@
     applyTheme(d.theme);
     S.messages = fromPiMessages(d.messages || []);
     for (const m of S.messages) m.live = false;
+    if (d.omitted) S.messages.unshift({ role: "note", text: `${d.omitted} earlier messages not shown` });
     contextFromMessages(d.messages || []);
     if (d.error) S.messages.push({ role: "note", tone: "err", text: d.error });
     if (S.streaming) {

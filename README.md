@@ -33,7 +33,7 @@ pib listens on `127.0.0.1` only. Share it inside your tailnet with `tailscale se
 HTTPS must be enabled for the tailnet; tailscaled issues the certificate on first use and renews it):
 
 ```bash
-tailscale serve --bg --https=443 http://127.0.0.1:4790   # https://<machine>.<tailnet>.ts.net
+tailscale serve --bg --https=443 http://127.0.0.1:4780   # https://<machine>.<tailnet>.ts.net
 tailscale serve status                                   # shows the URL
 tailscale serve reset                                    # stop sharing
 ```
@@ -43,8 +43,13 @@ working from any device in the tailnet for as long as the machine is called `oma
 was answered before its certificate existed fails with a TLS error until tailscaled finishes the
 ACME order; `tailscale cert <name>` shows the state and retrying a minute later usually completes it.
 
-To keep it up without a terminal, run the server as a user service. This is `pib.service` on this
-machine, on port 4790 with the agent rooted at `~`:
+`pib` binds 4780 (or the next free port) and `tailscale serve` keeps pointing at 4780, so the URL
+serves whichever `pib` is running and answers 502 while none is. Two things to keep in mind: the URL
+follows the port, so a second `pib` that lands on 4781 is not the one behind it, and `tailscale
+serve` only proxies — it adds no login.
+
+Optionally, run a server as a user service instead of a terminal `pib` (use a port the CLI will not
+take, e.g. 4790, or point `serve` at whatever it uses):
 
 ```ini
 [Unit]
@@ -71,9 +76,8 @@ systemctl --user restart pib     # after changing the port or cwd
 journalctl --user -u pib -f      # logs
 ```
 
-`pib` from a terminal still starts its own server per directory (on 4780) and is unaffected; the
-tailnet URL always points at the always-on service. Without HTTPS certificates,
-`tailscale serve --bg --http=8080 4790` serves plain HTTP on the tailnet instead.
+Without HTTPS certificates, `tailscale serve --bg --http=8080 4780` serves plain HTTP on the
+tailnet instead.
 
 pib has no login of its own: anyone your tailnet ACLs allow can run commands as you through the
 agent, so keep it on `tailscale serve` and never `funnel`. POSTs are accepted when their Origin

@@ -562,25 +562,6 @@
 
   // The meta line (duration, size) closes the block on the right, the same
   // place in every box. The bare number is the line count; the word was noise.
-  function outputLines(b) {
-    return lineCount(cleanOutput(b.output, b.details));
-  }
-
-  function fmtDur(ms) {
-    return ms >= 1000 ? (ms / 1000).toFixed(1) + "s" : Math.round(ms) + "ms";
-  }
-
-  function toolStatus(b) {
-    // A running call says nothing on the right; the count would change under
-    // the bar's own label every few frames.
-    if (b.running) return "";
-    let out = b.durationMs == null ? "" : `<span class="dur">${fmtDur(b.durationMs)}</span>`;
-    const lines = outputLines(b);
-    if (lines) out += `<span class="lines">${lines}</span>`;
-    if (!lines && b.noResult) out += `<span class="lines">no result</span>`;
-    return out;
-  }
-
   function toolWarnings(b) {
     const details = b.details || {};
     const t = details.truncation;
@@ -655,11 +636,10 @@
     // Folded, a call is one bar and nothing else: the tool in its own hue and
     // its state. What it acted on is a detail, and details live behind the tap.
     return (
-      `<div class="card tool${state}${open ? " open" : ""}" data-tool="${esc(name)}" data-i="${index}">` +
-      `<button class="card-h tool-h" type="button" data-i="${index}" aria-expanded="${open}">` +
+      `<div class="tool${state}${open ? " open" : ""}" data-tool="${esc(name)}">` +
+      `<button class="tool-h" type="button" data-i="${index}" aria-expanded="${open}">` +
       `<span class="name">${esc(name)}</span>` +
       (open && target ? `<span class="args">${esc(target)}</span>` : "") +
-      `<span class="card-meta">${toolStatus(b)}</span>` +
       `</button>` +
       (open
         ? body +
@@ -672,43 +652,21 @@
 
 
 
-  // Thinking is a state, not prose: one line saying that it is thinking, how
-  // long it thought, and — only if asked — the text itself. The rail on the
-  // left keeps the message whole while the body is folded away.
-  function lineCount(text) {
-    return text ? text.split("\n").length : 0;
-  }
-
+  // Thinking is a state, not prose: one line saying that it is thinking, and —
+  // only if asked — the text itself.
   function lastIndexOfKind(blocks, kind) {
     for (let i = (blocks || []).length - 1; i >= 0; i--) if (blocks[i].kind === kind) return i;
     return -1;
   }
 
-  // The last line written, which stays on the row once the block is done.
-  function lastLine(text) {
-    const t = String(text || "").trimEnd();
-    if (!t) return "";
-    return oneLine(t.slice(t.lastIndexOf("\n") + 1));
-  }
-
   function thinkHtml(b, index, live) {
     const open = b.open === true;
-    const text = String(b.text || "");
-    const lines = lineCount(text.trim());
-    const tail = lastLine(text);
     return (
-      `<div class="think${live ? " live" : ""}${open ? " open" : ""}" data-i="${index}">` +
-      `<button class="card-h think-h" type="button" data-i="${index}" aria-expanded="${open}">` +
-      `<span class="name">thinking</span>` +
-      (tail ? `<span class="tail">${esc(tail)}</span>` : "") +
-      (live
-        ? ""
-        : `<span class="card-meta">` +
-          (b.durationMs == null ? "" : `<span class="dur">${fmtDur(b.durationMs)}</span>`) +
-          (!lines ? "" : `<span class="lines">${lines}</span>`) +
-          `</span>`) +
+      `<div class="think${live ? " live" : ""}${open ? " open" : ""}">` +
+      `<button class="think-h" type="button" data-i="${index}" aria-expanded="${open}">` +
+      `<span class="name">${live ? "thinking…" : "thinking"}</span>` +
       `</button>` +
-      (open ? `<div class="card-b"><div class="card-t">${esc(text)}</div></div>` : "") +
+      (open ? `<div class="think-t">${esc(b.text)}</div>` : "") +
       `</div>`
     );
   }
@@ -800,23 +758,6 @@
       node._html = html;
       node.innerHTML = html;
       msg._bytes = html.length;
-      if (msg._unfold != null) {
-        const body = node.querySelector(`.card[data-i="${msg._unfold}"] .card-b`);
-        msg._unfold = null;
-        if (body) {
-          // Grow from nothing, without waiting for a frame: a background tab or
-          // a throttled rAF would otherwise leave the body stuck at zero.
-          const full = body.scrollHeight;
-          body.style.height = "0px";
-          void body.offsetHeight;
-          body.style.transition = "height 190ms cubic-bezier(0.2, 0.7, 0.3, 1)";
-          body.style.height = full + "px";
-          setTimeout(() => {
-            body.style.height = "";
-            body.style.transition = "";
-          }, 210);
-        }
-      }
     }
     // Highlighting is not part of the HTML: the last frame of a streaming
     // message can be byte-identical to the finished one, and this is the paint
@@ -2481,25 +2422,7 @@
     if (!b) return;
     const want = head.classList.contains("think-h") ? "thinking" : "tool";
     if (b.kind !== want) return;
-    // A card that closes shrinks first and is dropped after; one that opens is
-    // drawn at full height by the next paint and folded back to nothing there,
-    // on the frame after, so the grow is animated.
-    if (b.open) {
-      const body = head.closest(".card")?.querySelector(".card-b");
-      b.open = false;
-      if (body) {
-        body.style.height = body.scrollHeight + "px";
-        body.style.transition = "height 150ms ease-in";
-        void body.offsetHeight; // commit the height before shrinking from it
-        body.style.height = "0px";
-        setTimeout(() => schedule(msg), 155);
-        return;
-      }
-      schedule(msg);
-      return;
-    }
-    b.open = true;
-    msg._unfold = Number(head.dataset.i);
+    b.open = !b.open;
     schedule(msg);
   });
 

@@ -47,8 +47,6 @@
     images: [],
     instance: null,
     sessionId: null,
-    link: "connecting",
-    stopped: false,
   };
 
   const R = { open: false, loading: false, all: [], scope: "cwd", items: [], index: 0, pendingDelete: null, error: "" };
@@ -961,17 +959,10 @@
     const phase = S.dead ? "idle" : S.streaming ? S.phase || "running" : "idle";
     const running = phase !== "idle";
 
-    const leftHtml = S.stopped
-      ? `<span class="status-dead">● pib stopped — run pib</span>`
-      : S.dead
-      ? `<span class="status-dead">● pi exited</span>`
-      : S.link === "live"
-      ? `<span class="status-cwd">${esc(shortenPath(S.cwd, 3))}</span>` +
-        `<span class="status-ctx"><span class="sep">·</span><span class="ctx${window && pct > 70 ? " hot" : ""}">${ctx}</span></span>` +
-        `<span class="status-rate"><span class="sep">·</span><span class="rate">${rate}</span></span>`
-      : S.link === "connecting"
-      ? `<span class="status-wait">connecting…</span>`
-      : `<span class="status-link">● reconnecting</span>`;
+    const leftHtml =
+      `<span class="status-cwd">${esc(shortenPath(S.cwd, 3))}</span>` +
+      `<span class="status-ctx"><span class="sep">·</span><span class="ctx${window && pct > 70 ? " hot" : ""}">${ctx}</span></span>` +
+      `<span class="status-rate"><span class="sep">·</span><span class="rate">${rate}</span></span>`;
     if (statusLeft._html !== leftHtml) {
       statusLeft.innerHTML = leftHtml;
       statusLeft._html = leftHtml;
@@ -1833,8 +1824,6 @@
 
   // ------------------------------------------------------------ event handling
 
-  // hello: who we are talking to, nothing more. It arrives as the first byte of
-  // the stream, whether or not pi is free to answer.
   function onHello(d) {
     if (S.instance && d.instance && d.instance !== S.instance) {
       // the server restarted: reload so this tab runs the new assets
@@ -1842,40 +1831,29 @@
       return;
     }
     if (d.instance) S.instance = d.instance;
-    S.cwd = d.cwd || S.cwd;
-    S.home = d.home || S.home;
-    if (d.state && d.state.model) S.model = d.state.model;
-    if (d.state && d.state.thinkingLevel) S.thinking = d.state.thinkingLevel;
+    S.cwd = d.cwd || "";
+    S.home = d.home || "";
+    S.model = d.state?.model || null;
+    S.thinking = d.state?.thinkingLevel || null;
+    S.sessionId = d.state?.sessionId || S.sessionId;
+    S.streaming = Boolean(d.state?.isStreaming);
+    S.phase = S.streaming ? "running" : "idle";
     S.dead = Boolean(d.dead);
-    if (d.state && d.state.sessionId) S.sessionId = d.state.sessionId;
-    if (d.state && d.state.isStreaming) {
-      S.streaming = true;
-      S.phase = "running";
-    }
+    S.turn = null;
+    S.pending = [];
     applyTheme(d.theme);
-    updateStatus();
-  }
-
-  // history: the transcript so far. Slow to build (pi answers RPC between
-  // turns), so it is not allowed to hold up the shell or the live stream.
-  function onHistory(d) {
-    const messages = d.messages || [];
-    S.messages = fromPiMessages(messages);
+    S.messages = fromPiMessages(d.messages || []);
     for (const m of S.messages) m.live = false;
     if (d.omitted) S.messages.unshift({ role: "note", text: `${d.omitted} earlier messages not shown` });
-    contextFromMessages(messages);
-    const state = d.state || {};
-    if (state.sessionId) S.sessionId = state.sessionId;
-    if (state.model) S.model = state.model;
-    if (state.thinkingLevel) S.thinking = state.thinkingLevel;
-    if (state.isStreaming) S.streaming = true;
-    if (d.dead) S.dead = true;
+    contextFromMessages(d.messages || []);
+    if (d.error) S.messages.push({ role: "note", tone: "err", text: d.error });
     if (S.streaming) {
       const last = S.messages[S.messages.length - 1];
       if (last && last.role === "assistant" && !last.stopReason) last.live = true;
     }
     renderAll();
     updateStatus();
+    if (!R.open && !C.open) input.focus({ preventScroll: true });
   }
 
   function onMessageStart(message) {
@@ -2046,10 +2024,6 @@
     switch (rec.type) {
       case "hello":
         return onHello(rec);
-      case "history":
-        return onHistory(rec);
-      case "tick":
-        return;
       case "state":
         // Another device switched sessions: this page follows instead of
         // stacking a new session's turns under the old transcript.
@@ -2059,17 +2033,6 @@
         }
         if (rec.sessionId) S.sessionId = rec.sessionId;
         return;
-      case "bye":
-        S.stopped = true;
-        S.streaming = false;
-        S.phase = "idle";
-        if (source) {
-          const old = source;
-          source = null;
-          old.close();
-        }
-        clearTimeout(retryTimer);
-        return updateStatus();
       case "replay":
         // Events missed while the page was reloading mid-run: rebuild the
         // streaming assistant message or the running tool.
@@ -2362,88 +2325,18 @@
   // EventSource reconnects on its own but always at the same pace: in a tunnel
   // that is a radio kept awake for nothing. Own the retry so it backs off, and
   // say on the status line when the link is down.
-  // One connection, one owner. Every handler closes over its own EventSource,
-  // so a source that was replaced can never reach in and kill its successor.
-  let source = null;
-  let retry = 1000;
-  let retryTimer = 0;
-  let lastSeen = 0;
-
-  function setLink(state) {
-    if (S.link === state) return;
-    S.link = state;
-    updateStatus();
-  }
-
-  function retryLater() {
-    clearTimeout(retryTimer);
-    retryTimer = setTimeout(connect, retry);
-    retry = Math.min(retry * 2, 15000);
-  }
-
-  function connect() {
-    clearTimeout(retryTimer);
-    if (S.stopped) return;
-    if (source) {
-      const old = source;
-      source = null;
-      old.close();
+  // One connection, and the browser owns the retry: the server says `retry:
+  // 1000` and EventSource reconnects on its own.
+  const source = new EventSource("/api/events");
+  source.onmessage = (event) => {
+    let rec;
+    try {
+      rec = JSON.parse(event.data);
+    } catch {
+      return;
     }
-    const es = new EventSource("/api/events");
-    source = es;
-    lastSeen = performance.now();
-    setLink("connecting");
-
-    // The same rule covers a handshake that hangs and a socket that opens onto
-    // nothing: no data for 45 s (the server sends a tick every 20) means the
-    // connection is gone, whatever readyState says.
-    const stale = setInterval(() => {
-      if (es !== source) return clearInterval(stale);
-      if (performance.now() - lastSeen < 45000) return;
-      clearInterval(stale);
-      es.close();
-      if (es === source) source = null;
-      setLink("down");
-      retryLater();
-    }, 5000);
-
-    es.onmessage = (event) => {
-      lastSeen = performance.now();
-      let rec;
-      try {
-        rec = JSON.parse(event.data);
-      } catch {
-        return;
-      }
-      if (rec.type === "tick") return;
-      if (rec.type === "hello") {
-        retry = 1000;
-        setLink("live");
-      }
-      handle(rec);
-    };
-
-    es.onerror = () => {
-      clearInterval(stale);
-      if (es !== source) return;
-      source = null;
-      es.close();
-      setLink("down");
-      retryLater();
-    };
-  }
-
-  connect();
-
-  window.addEventListener("online", () => {
-    retry = 1000;
-    connect();
-  });
-
-  document.addEventListener("visibilitychange", () => {
-    if (document.hidden) return;
-    if (!source || performance.now() - lastSeen > 20000) connect();
-  });
+    handle(rec);
+  };
 
   document.addEventListener("dragover", (e) => {
     if (e.dataTransfer && Array.from(e.dataTransfer.items).some((i) => i.kind === "file")) e.preventDefault();

@@ -683,16 +683,8 @@ button.tool-h .tool-status {
   gap: 7px;
 }
 
-#status-left .status-link {
-  color: var(--accent);
-}
-
-.status-dead {
+#status-left .status-dead {
   color: var(--red);
-}
-
-.status-wait {
-  color: var(--faint);
 }
 
 .status-cwd {

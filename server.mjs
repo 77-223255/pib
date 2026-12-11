@@ -124,24 +124,7 @@ try {
 
 const clients = new Set();
 
-// A page that stopped reading (a phone asleep, a tunnel that dropped without a
-// FIN) would otherwise take an entire run's output into this process's memory.
-// A phone that falls a few megabytes behind is normal on a slow tailnet; the
-// guard is for a socket that stopped draining entirely.
-const MAX_BACKLOG = 12 * 1024 * 1024;
 const HISTORY_BUDGET = 1500 * 1000;
-
-function dropClient(client, why) {
-  if (client.closed) return;
-  client.closed = true;
-  clients.delete(client);
-  // Rare and worth knowing: a viewer that goes away looks exactly like a hung
-  // page from the outside.
-  console.error(`pib: viewer dropped (${why || "unknown"}), ${client.res.writableLength} buffered`);
-  try {
-    client.res.destroy();
-  } catch {}
-}
 
 let eventSeq = 0;
 
@@ -149,7 +132,10 @@ function broadcast(payload) {
   // Records from onRecord already carry a seq; locally generated payloads get
   // theirs here, so every broadcast can be ordered against the replay journal.
   if (payload.seq == null) payload.seq = ++eventSeq;
-  for (const c of clients) c.send(payload);
+  for (const c of clients) {
+    if (c.booting) c.queue.push(payload);
+    else c.send(payload);
+  }
 }
 
 // ---------------------------------------------------------------- pi RPC
@@ -158,10 +144,6 @@ let streaming = false;
 let piDead = false;
 let lastModel = null;
 let lastThinking = null;
-// The last transcript we sent to anyone: pi answers RPC between turns, and a
-// page reloaded mid-answer should not stare at an empty page until the turn
-// ends. Refreshed by sendHistory, cleared when the session changes.
-let historyCache = null;
 
 const piArgs = ["--mode", "rpc"];
 if (process.env.PIB_MODEL) piArgs.push("--model", process.env.PIB_MODEL);
@@ -454,7 +436,6 @@ async function syncSessionId() {
   try {
     const state = await rpc({ type: "get_state" });
     if (state.success && state.data?.sessionId) {
-      if (currentSessionId !== state.data.sessionId) historyCache = null;
       currentSessionId = state.data.sessionId;
       // Another device changed the session: say so, so its page can follow
       // instead of appending a new session's turns to the old transcript.
@@ -930,13 +911,11 @@ async function handleStop(req, res) {
   }
 }
 
-// The transcript so far, as a second payload: pi only answers RPC between
-// turns, so a page opened mid-answer gets this when the turn is over. Until
-// then the shell and the live stream are already working.
-async function sendHistory(client) {
+async function bootstrap(client) {
+  let events = [];
   try {
-    const state = await rpc({ type: "get_state" }, 10 * 60 * 1000);
-    const messages = await rpc({ type: "get_messages" }, 10 * 60 * 1000);
+    const state = await rpc({ type: "get_state" });
+    const messages = await rpc({ type: "get_messages" });
     if (client.closed) return;
     const all = (messages.success && messages.data?.messages) || [];
     // A session that has run all day is megabytes of history, and every page
@@ -956,7 +935,20 @@ async function sendHistory(client) {
     if (s.sessionId) currentSessionId = s.sessionId;
     if (s.model) lastModel = s.model;
     if (s.thinkingLevel) lastThinking = s.thinkingLevel;
-    historyCache = {
+    let sessionDir = CWD;
+    if (s.sessionFile) {
+      try {
+        const head = await readSessionHead(s.sessionFile);
+        if (head && head.header.cwd) sessionDir = head.header.cwd;
+      } catch {}
+    }
+    client.send({
+      type: "hello",
+      cwd: sessionDir,
+      home: homedir(),
+      instance: INSTANCE,
+      theme,
+      dead: piDead,
       state: {
         model: s.model || null,
         thinkingLevel: s.thinkingLevel || null,
@@ -966,11 +958,25 @@ async function sendHistory(client) {
       },
       messages: kept,
       omitted: all.length - kept.length,
-      dead: piDead,
-    };
-    client.send({ type: "history", ...historyCache });
-  } catch {
-    // pi is busy for a long time or gone: the page keeps what it has.
+    });
+    events = replay.slice();
+    if (events.length) client.send({ type: "replay", events });
+  } catch (e) {
+    client.send({
+      type: "hello",
+      cwd: CWD,
+      home: homedir(),
+      instance: INSTANCE,
+      theme,
+      error: String(e.message || e),
+      state: {},
+      messages: [],
+    });
+  }
+  client.booting = false;
+  const replaySeq = events.reduce((max, e) => Math.max(max, e.seq || 0), 0);
+  for (const payload of client.queue.splice(0)) {
+    if (!events.length || (payload.seq || 0) > replaySeq) client.send(payload);
   }
 }
 
@@ -1083,42 +1089,26 @@ async function route(req, res) {
       connection: "keep-alive",
       "x-accel-buffering": "no",
     });
+    res.write("retry: 1000\n\n");
     const client = {
       res,
       // A tab on this machine arrives with 127.0.0.1 as its Host; a phone comes
       // through tailscale serve and carries the tailnet name.
       local: /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(String(req.headers.host || "")),
+      booting: true,
       closed: false,
+      queue: [],
       send(payload) {
         if (this.closed) return;
         try {
           res.write(`data: ${JSON.stringify(payload)}\n\n`);
-        } catch (e) {
-          dropClient(this, "write failed: " + e.message);
-          return;
+        } catch {
+          this.closed = true;
+          clients.delete(this);
         }
-        if (res.writableLength > MAX_BACKLOG) dropClient(this, "backlog");
       },
     };
-    // The first byte of the stream is the shell, whether or not pi can answer:
-    // a page opened mid-turn is live immediately, and its history follows.
-    client.send({
-      type: "hello",
-      instance: INSTANCE,
-      cwd: CWD,
-      home: homedir(),
-      theme,
-      dead: piDead,
-      state: {
-        model: lastModel,
-        thinkingLevel: lastThinking,
-        isStreaming: streaming,
-        sessionId: currentSessionId,
-      },
-    });
     clients.add(client);
-    // A socket can fail asynchronously, long after write() returned true.
-    res.on("error", (e) => dropClient(client, "socket error: " + e.message));
     req.on("close", () => {
       client.closed = true;
       clients.delete(client);
@@ -1126,9 +1116,7 @@ async function route(req, res) {
         res.end();
       } catch {}
     });
-    if (historyCache) client.send({ type: "history", ...historyCache, cached: true });
-    if (replay.length) client.send({ type: "replay", events: replay.slice() });
-    sendHistory(client);
+    bootstrap(client).catch(() => {});
     return;
   }
 
@@ -1184,26 +1172,18 @@ setInterval(() => {
   for (const c of clients) {
     if (c.closed) continue;
     try {
-      c.send({ type: "tick" });
-    } catch (e) {
-      dropClient(c, "ping failed: " + e.message);
-      continue;
+      c.res.write(": ping\n\n");
+    } catch {
+      c.closed = true;
+      clients.delete(c);
     }
-    if (c.res.writableLength > MAX_BACKLOG) dropClient(c, "ping backlog");
   }
 }, 20000).unref();
 
 let actualPort = PORT;
 
 function shutdown(code = 0) {
-  for (const c of clients) {
-    // Say goodbye before the socket goes: a page that only sees a close has to
-    // guess whether the server stopped or the network did.
-    try {
-      c.send({ type: "bye" });
-      c.res.end();
-    } catch {}
-  }
+  for (const c of clients) c.res.end();
   clients.clear();
   server.close();
   try {

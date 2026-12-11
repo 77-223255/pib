@@ -827,8 +827,8 @@ body {
   color: var(--red);
 }
 
-/* Send: a tap target for touch screens, a hint on desktop. One look whether
-   or not there is text; it only brightens under the pointer. */
+/* Send: a tap target for touch screens, a hint on desktop. Grey while there is
+   nothing to send, the text color once there is, bright white under the pointer. */
 #send {
   flex: 0 0 auto;
   padding: 0 7px;
@@ -842,6 +842,7 @@ body {
 }
 
 #send:disabled {
+  color: var(--faint);
   cursor: default;
 }
 

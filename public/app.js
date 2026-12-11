@@ -47,9 +47,10 @@
     pending: [],
     blocks: [],
     images: [],
-    queued: 0,
     instance: null,
+    sessionId: null,
     link: "connecting",
+    stopped: false,
   };
 
   const R = { open: false, loading: false, all: [], scope: "cwd", items: [], index: 0, pendingDelete: null, error: "" };
@@ -963,7 +964,9 @@
     const phase = S.dead ? "idle" : S.streaming ? S.phase || "running" : "idle";
     const running = phase !== "idle";
 
-    const leftHtml = S.dead
+    const leftHtml = S.stopped
+      ? `<span class="status-dead">● pib stopped — run pib</span>`
+      : S.dead
       ? `<span class="status-dead">● pi exited</span>`
       : S.link === "live"
       ? `<span class="status-cwd">${esc(shortenPath(S.cwd, 3))}</span>` +
@@ -1855,6 +1858,7 @@
     if (d.state && d.state.model) S.model = d.state.model;
     if (d.state && d.state.thinkingLevel) S.thinking = d.state.thinkingLevel;
     S.dead = Boolean(d.dead);
+    if (d.state && d.state.sessionId) S.sessionId = d.state.sessionId;
     if (d.state && d.state.isStreaming) {
       S.streaming = true;
       S.phase = "running";
@@ -1872,6 +1876,7 @@
     if (d.omitted) S.messages.unshift({ role: "note", text: `${d.omitted} earlier messages not shown` });
     contextFromMessages(messages);
     const state = d.state || {};
+    if (state.sessionId) S.sessionId = state.sessionId;
     if (state.model) S.model = state.model;
     if (state.thinkingLevel) S.thinking = state.thinkingLevel;
     if (state.isStreaming) S.streaming = true;
@@ -2058,6 +2063,26 @@
         return onHistory(rec);
       case "tick":
         return;
+      case "state":
+        // Another device switched sessions: this page follows instead of
+        // stacking a new session's turns under the old transcript.
+        if (rec.sessionId && S.sessionId && rec.sessionId !== S.sessionId) {
+          location.reload();
+          return;
+        }
+        if (rec.sessionId) S.sessionId = rec.sessionId;
+        return;
+      case "bye":
+        S.stopped = true;
+        S.streaming = false;
+        S.phase = "idle";
+        if (source) {
+          const old = source;
+          source = null;
+          old.close();
+        }
+        clearTimeout(retryTimer);
+        return updateStatus();
       case "replay":
         // Events missed while the page was reloading mid-run: rebuild the
         // streaming assistant message or the running tool.
@@ -2384,6 +2409,7 @@
 
   function connect() {
     clearTimeout(retryTimer);
+    if (S.stopped) return;
     if (source) {
       const old = source;
       source = null;

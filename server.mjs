@@ -436,7 +436,12 @@ function isSessionPath(file) {
 async function syncSessionId() {
   try {
     const state = await rpc({ type: "get_state" });
-    if (state.success && state.data?.sessionId) currentSessionId = state.data.sessionId;
+    if (state.success && state.data?.sessionId) {
+      currentSessionId = state.data.sessionId;
+      // Another device changed the session: say so, so its page can follow
+      // instead of appending a new session's turns to the old transcript.
+      broadcast({ type: "state", sessionId: currentSessionId });
+    }
   } catch {}
 }
 
@@ -1074,7 +1079,12 @@ async function route(req, res) {
       home: homedir(),
       theme,
       dead: piDead,
-      state: { model: lastModel, thinkingLevel: lastThinking, isStreaming: streaming },
+      state: {
+        model: lastModel,
+        thinkingLevel: lastThinking,
+        isStreaming: streaming,
+        sessionId: currentSessionId,
+      },
     });
     clients.add(client);
     // A socket can fail asynchronously, long after write() returned true.
@@ -1155,7 +1165,14 @@ setInterval(() => {
 let actualPort = PORT;
 
 function shutdown(code = 0) {
-  for (const c of clients) c.res.end();
+  for (const c of clients) {
+    // Say goodbye before the socket goes: a page that only sees a close has to
+    // guess whether the server stopped or the network did.
+    try {
+      c.send({ type: "bye" });
+      c.res.end();
+    } catch {}
+  }
   clients.clear();
   server.close();
   try {

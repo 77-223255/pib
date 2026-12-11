@@ -809,16 +809,14 @@
 
   const HEAD = ".tool-h, .think-h";
 
-  // How tall this row would be with its body folded away. Measured from a
-  // throwaway clone, because the real one is still showing the body.
+  // How tall this row is with its body folded away: the header plus the row's
+  // own padding. Computed rather than measured from a clone — a second layout
+  // in the middle of a click is one more chance to hitch.
   function foldedHeight(el) {
-    const clone = el.cloneNode(true);
-    for (const child of [...clone.children]) if (!child.matches(HEAD)) child.remove();
-    clone.style.cssText = "position:absolute;left:-9999px;top:0;right:0;height:auto;visibility:hidden";
-    el.parentElement.appendChild(clone);
-    const height = clone.getBoundingClientRect().height;
-    clone.remove();
-    return height;
+    const header = el.querySelector(HEAD);
+    if (!header) return el.getBoundingClientRect().height;
+    const cs = getComputedStyle(el);
+    return header.getBoundingClientRect().height + parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
   }
 
   // Closing animates the row that is still on screen, then asks for the paint
@@ -830,16 +828,25 @@
     const to = foldedHeight(el);
     if (!el.isConnected || Math.abs(from - to) < 2) return done();
     el.style.overflow = "hidden";
+    // `fill: forwards` keeps the row at the folded height until the paint
+    // replaces it. Without it the height reverts to auto the instant the
+    // animation ends, and the body — already transparent — flashes a full row
+    // tall for a frame or two before the paint arrives.
     const anim = el.animate([{ height: `${from}px` }, { height: `${to}px` }], {
       duration: 180,
       easing: "cubic-bezier(.2, 0, .2, 1)",
+      fill: "forwards",
     });
     for (const child of [...el.children]) {
       if (child.matches(HEAD)) continue;
       child.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 120, easing: "ease-out", fill: "forwards" });
     }
+    // Removing the row cancels the animation and fires `oncancel` after
+    // `onfinish`: the paint that drops it must happen once, not twice.
+    let fired = false;
     const finish = () => {
-      el.style.overflow = "";
+      if (fired) return;
+      fired = true;
       done();
     };
     anim.onfinish = finish;
@@ -2633,8 +2640,13 @@
     const row = head.closest(".tool, .think");
     if (row && !reduced()) {
       if (wasOpen) {
-        // Closing folds the row that is still here, then paints it away.
-        foldRow(row, () => schedule(msg));
+        // Closing folds the row that is still here, then paints it away at
+        // once: waiting for the throttle would leave the folded row on screen.
+        foldRow(row, () => {
+          if (msg._node) paint(msg._node, msg);
+          if (stick && !scrolling()) pinBottom(true);
+          updateJump();
+        });
         return;
       }
       // Opening grows the row out of the folded bar, on the spring.

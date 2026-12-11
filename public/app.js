@@ -218,6 +218,16 @@
         const title = token.title ? ` title="${esc(token.title)}"` : "";
         return `<img src="${esc(src)}" alt="${alt}"${title}>`;
       },
+      // Fenced code is the thing most often wanted in an editor, so every
+      // block carries its own copy control.
+      code(token) {
+        const lang = String(token.lang || "").trim().split(/\s+/)[0];
+        const cls = lang ? ` class="language-${esc(lang)}"` : "";
+        return (
+          `<div class="cb"><pre><code${cls}>${esc(token.text)}</code></pre>` +
+          `<button class="copy" type="button" title="copy">copy</button></div>`
+        );
+      },
       // A click on a link must not navigate the chat away; open it in a tab.
       link(token) {
         const text = this.parser.parseInline(token.tokens);
@@ -590,19 +600,25 @@
     const body = lines
       .map((l) => `<span class="d-${l.t === "+" ? "add" : l.t === "-" ? "del" : "ctx"}">${esc(l.t + l.s)}</span>`)
       .join("\n");
-    return `<pre class="diff">${body}</pre>`;
+    return copyable(`<pre class="diff">${body}</pre>`);
   }
 
   function codeHtml(text, lang, details) {
     const s = cleanOutput(text, details);
     if (!s) return "";
     const cls = lang ? ` class="language-${lang}"` : "";
-    return `<pre class="tool-code"><code${cls}>${esc(s)}</code></pre>`;
+    return copyable(`<pre class="tool-code"><code${cls}>${esc(s)}</code></pre>`);
+  }
+
+  function copyable(html) {
+    const text = html.replace(/<[^>]*>/g, "");
+    if (!text.trim()) return "";
+    return `<div class="cb">${html}<button class="copy" type="button" title="copy">copy</button></div>`;
   }
 
   function outputHtml(b) {
     const text = cleanOutput(b.output, b.details);
-    return text ? `<pre class="tool-o">${esc(text)}</pre>` : "";
+    return text ? copyable(`<pre class="tool-o">${esc(text)}</pre>`) : "";
   }
 
   function outputLines(b) {
@@ -2287,6 +2303,46 @@
     if (!files.length) return;
     e.preventDefault();
     files.forEach((f) => addImage(f));
+  });
+
+  // ------------------------------------------------------------ clipboard
+
+  async function copyText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {}
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.cssText = "position:fixed;top:0;left:-9999px;opacity:0";
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand("copy");
+      ta.remove();
+      return ok;
+    } catch {
+      return false;
+    }
+  }
+
+  logEl.addEventListener("click", async (event) => {
+    const btn = event.target.closest("button.copy");
+    if (!btn) return;
+    event.preventDefault();
+    const pre = btn.closest(".cb")?.querySelector("pre");
+    const text = pre ? pre.innerText.replace(/\n+$/, "") : "";
+    if (!text) return;
+    const ok = await copyText(text);
+    btn.textContent = ok ? "copied" : "failed";
+    btn.classList.toggle("done", ok);
+    btn.classList.toggle("failed", !ok);
+    clearTimeout(btn._reset);
+    btn._reset = setTimeout(() => {
+      btn.textContent = "copy";
+      btn.classList.remove("done", "failed");
+    }, 1200);
   });
 
   logEl.addEventListener(

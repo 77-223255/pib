@@ -189,6 +189,62 @@ body {
   font-size: inherit;
 }
 
+/* A copy control floats over the corner of every code and output block; the
+   block keeps room for it so the first line is never underneath. */
+.cb {
+  position: relative;
+}
+
+.cb > pre {
+  padding-right: 3.4em;
+}
+
+.cb > .copy {
+  position: absolute;
+  top: 0.3em;
+  right: 0.3em;
+  padding: 0 0.3em;
+  font-family: inherit;
+  font-size: 0.72em;
+  line-height: 1.6;
+  color: var(--faint);
+  background: color-mix(in srgb, var(--bg-deep) 80%, transparent);
+  border: 0;
+  border-radius: 3px;
+  opacity: 0;
+  cursor: pointer;
+  transition:
+    opacity 0.12s ease,
+    color 0.12s ease;
+}
+
+.cb:hover > .copy,
+.cb > .copy:focus-visible,
+.cb > .copy.done,
+.cb > .copy.failed {
+  opacity: 1;
+}
+
+.cb > .copy:hover {
+  color: var(--fg);
+}
+
+.cb > .copy.done {
+  color: var(--green);
+}
+
+.cb > .copy.failed {
+  color: var(--red);
+}
+
+@media (pointer: coarse) {
+  .cb > .copy {
+    padding: 0.1em 0.45em;
+    font-size: 0.8em;
+    opacity: 0.85;
+  }
+}
+
 .md blockquote {
   margin: 0.6em 0;
   padding: 0 0 0 0.85em;

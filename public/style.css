@@ -457,18 +457,18 @@ body {
   --hue: var(--syn-grey);
   /* One brightness for every card: the hue says what kind of work it was, the
      text says what it is doing. A running card is not louder than a done one. */
-  --wash: color-mix(in srgb, var(--hue) 30%, var(--bg));
-  --wash: hsl(from var(--hue) h calc(s * 0.6) 20%);
-  --lip: color-mix(in srgb, var(--hue) 22%, #000);
-  --lip: hsl(from var(--hue) h calc(s * 0.7) 11%);
+  --wash: color-mix(in srgb, var(--hue) 34%, var(--bg));
+  --wash: hsl(from var(--hue) h calc(s * 0.85) 30%);
+  --lip: color-mix(in srgb, var(--hue) 20%, #000);
+  --lip: hsl(from var(--hue) h calc(s * 0.85) 9%);
   position: relative;
   margin: 5px 0;
   padding: 0.3em var(--inset) 0.38em;
   background: var(--wash);
   border-radius: 4px;
   box-shadow:
-    0 2px 0 var(--lip),
-    0 4px 10px rgb(0 0 0 / 40%);
+    0 3px 0 var(--lip),
+    0 6px 16px rgb(0 0 0 / 45%);
   color: var(--dim);
   font-size: 0.88em;
 }
@@ -540,28 +540,28 @@ body {
 
 .deck.folded .card {
   margin: 0;
-  /* Each card sits in the shadow of the card above it: that dark seam is what
-     makes the stack read as layers rather than as stripes. */
+  /* Each card sits in the shadow of the card above it, and its own top edge
+     catches the light: that pairing is what makes a pile read as layers
+     rather than as stripes. */
   box-shadow:
-    0 -3px 8px rgb(0 0 0 / 70%),
-    inset 0 1px 0 rgb(255 255 255 / 7%);
-}
-
-/* The newest card is the one lying on top of the deck, so it keeps the lip. */
-.deck.folded .card:last-child {
-  box-shadow:
+    0 -5px 10px rgb(0 0 0 / 80%),
     0 2px 0 var(--lip),
-    0 5px 12px rgb(0 0 0 / 55%);
+    inset 0 1px 0 rgb(255 255 255 / 12%);
 }
 
+/* Every card in a closed deck is a strip, the front one included; the pile is
+   the object. */
 .deck.folded .card + .card {
   margin-top: -1.05rem;
 }
 
-/* Only the card lying on top of the deck names itself; the ones underneath
-   are a strip of colour each, and half a line of text would just be noise. */
-.deck.folded .card:not(:last-child) .card-h {
+.deck.folded .card-h {
   visibility: hidden;
+}
+
+.deck.folded .card:last-child {
+  height: 0.58rem;
+  overflow: hidden;
 }
 
 /* Thinking is not a tool: its own hue keeps it apart from every tool card. */

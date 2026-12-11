@@ -2479,6 +2479,15 @@
         return;
       }
     }
+    // A tap on the table — anywhere that is not a laid-out hand — picks the
+    // hands back up. The cards keep what was opened on them.
+    if (!event.target.closest(".deck")) {
+      for (const m of S.messages) {
+        if (!m.deckOpen) continue;
+        m.deckOpen = false;
+        schedule(m);
+      }
+    }
     const img = event.target.closest("img");
     if (img && logEl.contains(img)) {
       openZoom(img.currentSrc || img.src);

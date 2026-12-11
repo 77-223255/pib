@@ -1,8 +1,13 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" translate="no">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
+    />
+    <!-- Chrome keeps re-translating a page it streams into; the UI stays as written. -->
+    <meta name="google" content="notranslate" />
     <meta name="color-scheme" content="dark" />
     <meta
       http-equiv="Content-Security-Policy"
@@ -54,6 +59,7 @@
             spellcheck="false"
             autocomplete="off"
             autocapitalize="off"
+            enterkeyhint="send"
           ></textarea>
           <button id="stop" type="button" title="stop (Esc)" hidden>■</button>
           <button id="send" type="button" title="send (Enter)" aria-label="send" disabled>↑</button>

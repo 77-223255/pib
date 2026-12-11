@@ -2291,6 +2291,15 @@
     updateJump();
   });
 
+  // On a phone the keyboard changes the height without a window resize on every
+  // browser; stay on the newest line when it opens or closes under us.
+  if (window.visualViewport) {
+    visualViewport.addEventListener("resize", () => {
+      grow();
+      if (stick) pinBottom();
+    });
+  }
+
   grow();
   updateStatus();
   input.focus();

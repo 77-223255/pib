@@ -38,6 +38,12 @@ screen match the desktop. On a phone, open the tailnet URL in Chrome and use *Ad
 `public/sw.js` exists only so the page stays installable; it caches nothing, because pib serves
 every asset with `cache-control: no-store` and the transcript arrives over SSE.
 
+On a phone the viewport is told to resize with the keyboard (`interactive-widget=resizes-content`),
+so the composer rides above it instead of disappearing underneath, and the prompt field grows to
+16px on touch screens so Chrome does not zoom the page when it is focused. The enter key is labelled
+send. The page opts out of Chrome's translate prompt: pib streams into the transcript and repaints
+it, which would wipe anything the translator had put there.
+
 ## From another device (Tailscale)
 
 pib listens on `127.0.0.1` only. Share it inside your tailnet with `tailscale serve` (MagicDNS and

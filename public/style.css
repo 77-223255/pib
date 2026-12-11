@@ -816,6 +816,13 @@ body {
   scrollbar-width: thin;
 }
 
+/* Chrome on Android zooms the page when a field under 16px gets focus. */
+@media (pointer: coarse) {
+  #input {
+    font-size: max(1em, 16px);
+  }
+}
+
 #stop {
   flex: 0 0 auto;
   padding: 0 2px;

@@ -449,20 +449,35 @@ body {
 
 /* ----- thinking, tools, notes ----- */
 
-.think {
-  margin: 0;
-  padding: 0.15em 0;
+/* Thinking and tool calls are cards: one flat colour each, a dark lip under
+   the bottom edge, a shadow that lifts it off the page, and air between one
+   card and the next. */
+.card {
+  --hue: var(--syn-grey);
+  /* One brightness for every card: the hue says what kind of work it was, the
+     text says what it is doing. A running card is not louder than a done one. */
+  --wash: color-mix(in srgb, var(--hue) 34%, var(--bg));
+  --wash: hsl(from var(--hue) h calc(s * 0.8) 25%);
+  --lip: color-mix(in srgb, var(--hue) 20%, #000);
+  --lip: hsl(from var(--hue) h calc(s * 0.85) 9%);
+  margin: 6px 0;
+  padding: 0.28em var(--inset) 0.34em;
+  background: var(--wash);
+  border-radius: 4px;
+  box-shadow:
+    0 3px 0 var(--lip),
+    0 6px 16px rgb(0 0 0 / 45%);
   color: var(--dim);
-  font-size: 0.92em;
+  font-size: 0.88em;
 }
 
-.think-h {
+.card-h {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 0.45em;
+  gap: 0 0.55em;
   width: 100%;
-  /* Flush with the transcript: the row belongs to its own thinking text, not
-     to the tool bars underneath it. */
+  min-width: 0;
   padding: 0;
   font: inherit;
   color: inherit;
@@ -472,65 +487,54 @@ body {
   cursor: pointer;
 }
 
-.think-h .name {
-  color: var(--dim);
+.card-h .name {
+  color: var(--hue);
+  font-weight: 600;
 }
 
+.card-h:hover .name {
+  filter: brightness(1.25);
+}
 
-/* The numbers close the row on the right, in the tool bars' own voice: the
-   duration bright, the count dim. */
-.think-status {
+/* The study line of a thinking card: the last line of what the model is
+   writing right now, kept on the row after the block ends. */
+.card-h .tail {
+  flex: 1 1 8em;
+  min-width: 0;
+  color: var(--dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The numbers close the header on the right: the duration bright, the count
+   dim, in the same spots on every card. */
+.card-meta {
   display: inline-flex;
   gap: 0.6em;
   margin-left: auto;
+  padding-left: 0.4em;
   color: var(--meta);
   white-space: nowrap;
 }
 
-.think-status .dur {
+.card-meta .dur {
   color: var(--fg);
 }
 
-.think-h:hover .name {
-  color: var(--fg);
+.card-b {
+  overflow: hidden;
 }
 
-.think-t {
-  margin-top: 0.2em;
+.card-t {
+  padding-top: 0.3em;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
-/* Tool calls: one rectangle per call. While a tool runs its box takes the
-   tool's own color; the wash turns green when it is done and red when it
-   failed, the way pi's terminal blocks change state. */
-.tool {
-  --hue: var(--syn-grey);
-  /* One brightness for every call: the hue says which tool it was, the text
-     says what it is doing. A running bar is not louder than a finished one. */
-  --wash: color-mix(in srgb, var(--hue) 30%, var(--bg));
-  --wash: hsl(from var(--hue) h calc(s * 0.6) 20%);
-  margin: 0;
-  padding: 0.4em var(--inset) 0.5em;
-  background: var(--wash);
-}
-
-.tool.err {
-  --wash: color-mix(in srgb, var(--syn-red) 30%, var(--bg));
-  --wash: hsl(from var(--syn-red) h calc(s * 0.6) 20%);
-  background: var(--wash);
-}
-
-/* Two bars stacked have no margin between them, but at fractional device
-   pixels the shared edge can resolve to a sliver of page instead of a
-   boundary. They overlap by a pixel: the lower bar owns the edge, so the
-   page cannot show between them at any scale. */
-.tool + .tool {
-  margin-top: -1px;
-}
-
-.tool.err .name {
-  color: var(--syn-red);
+/* Thinking is not a tool: its own hue keeps it apart from every tool card. */
+.think {
+  --hue: var(--syn-mauve);
 }
 
 .tool[data-tool="read"] {
@@ -567,54 +571,10 @@ body {
   --hue: var(--syn-yellow);
 }
 
-.tool-h {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0 0.55em;
-  min-width: 0;
-  color: var(--dim);
-  font-size: 0.88em;
-  line-height: 1.5;
-}
-
-/* Folded, the header is the whole bar: a button that opens the call. */
-button.tool-h {
-  width: 100%;
-  padding: 0;
-  font-family: inherit;
-  text-align: left;
-  background: none;
-  border: 0;
-  cursor: pointer;
-}
-
-button.tool-h .tool-status {
-  margin-left: auto;
-  display: inline-flex;
-  gap: 0.6em;
-  color: var(--meta);
-  white-space: nowrap;
-}
-
-.tool-h .name {
-  color: var(--hue);
-  font-weight: 600;
-}
-
-.tool-h .args {
+.card-h .args {
   min-width: 0;
   color: color-mix(in srgb, var(--fg) 72%, var(--bg));
   overflow-wrap: anywhere;
-}
-
-/* The meta line closes every tool box, on the left: running, duration, size. */
-.tool:not(.open) {
-  padding: 0.28em var(--inset);
-}
-
-.tool .dur {
-  color: var(--fg);
 }
 
 .tool-o {

@@ -1655,7 +1655,7 @@
     }
     try {
       await post("/api/session/new");
-      location.reload();
+      reload();
     } catch (err) {
       push({ role: "note", tone: "err", text: `/new failed: ${err.message}` });
     }
@@ -1963,7 +1963,7 @@
     }
     try {
       await post("/api/session/switch", { path: item.path });
-      location.reload();
+      reload();
     } catch (err) {
       R.error = String(err.message || err);
       renderResume();
@@ -2246,7 +2246,7 @@
         // Another device switched sessions: this page follows instead of
         // stacking a new session's turns under the old transcript.
         if (rec.sessionId && S.sessionId && rec.sessionId !== S.sessionId) {
-          location.reload();
+          if (!reloading) reload();
           return;
         }
         if (rec.sessionId) S.sessionId = rec.sessionId;

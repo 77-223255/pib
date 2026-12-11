@@ -950,7 +950,7 @@ async function serveStatic(req, res, pathname) {
 
   const etag = `"${createHash("sha1").update(body).digest("base64url").slice(0, 16)}"`;
   if (req.headers["if-none-match"] === etag) {
-    res.writeHead(304, { etag, "cache-control": "no-cache" });
+    res.writeHead(304, { etag, "cache-control": dynamic ? "no-cache" : "max-age=0, stale-while-revalidate=600" });
     res.end();
     return true;
   }
@@ -958,8 +958,11 @@ async function serveStatic(req, res, pathname) {
   const type = MIME[path.extname(file)] || "application/octet-stream";
   const headers = {
     "content-type": type,
-    // Revalidate every load so a restart is picked up, but let 304 do the work.
-    "cache-control": "no-cache",
+    // Always revalidate, but never block the paint on it: a cached copy is
+    // served while the check runs, so a reload — /new and /resume both reload —
+    // does not show an unstyled frame while the CSS is in flight. index.html
+    // is the theme itself, so it waits.
+    "cache-control": dynamic ? "no-cache" : "max-age=0, stale-while-revalidate=600",
     etag,
     vary: "accept-encoding",
   };
@@ -1011,7 +1014,9 @@ function serveManifest(res) {
 
 function injectTheme(html) {
   // `html:root` so that the seated palette beats the fallbacks in style.css,
-  // which is loaded after this block.
+  // which is loaded after this block. The bare `html` rule is what the first
+  // painted frame uses, before style.css has arrived: without it a reload shows
+  // the browser's own canvas — and /new and /resume both reload.
   const vars = `html:root{
   --bg:${theme.bg};--bg-deep:${theme.bgDeep};--bg-raised:${theme.bgRaised};
   --fg:${theme.fg};--dim:${theme.dim};--faint:${theme.faint};
@@ -1024,8 +1029,11 @@ function injectTheme(html) {
     .join("")}
   --wash-mix:${theme.mode === "light" ? "30%" : "22%"};
   --mono:${theme.mono};
-}`;
-  return html.replace("/* THEME */", vars);
+}
+html{background:${theme.bg};color:${theme.fg};color-scheme:${theme.mode}}`;
+  return html
+    .replace("/* THEME */", vars)
+    .replace('<meta name="theme-color" content="#121212" />', `<meta name="theme-color" content="${theme.bg}" />`);
 }
 
 const BODY_LIMIT = 48 * 1024 * 1024;

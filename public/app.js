@@ -2235,6 +2235,10 @@
     input.focus({ preventScroll: true });
   });
 
+  // Installed as an app (Chrome on Android) the page keeps this worker; it does
+  // not cache anything, it only makes the app installable.
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+
   const source = new EventSource("/api/events");
   source.onmessage = (event) => {
     let rec;

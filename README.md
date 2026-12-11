@@ -27,6 +27,17 @@ pib stop   # stop it
 One server, one pi session. `pib` starts the agent in the directory it is first run in; running it
 again opens the existing page instead of starting a second server or tab.
 
+## As an app
+
+Chromium-based browsers install pib as an app: Android Chrome turns it into a WebAPK with its own
+icon and splash screen, and on the desktop `omarchy webapp install "pib" http://127.0.0.1:4780` puts
+a launcher in the app menu (Chrome runs the page in its own window). Both read the same manifest,
+served at `/manifest.webmanifest` with the current theme's color, so the system bar and the splash
+screen match the desktop. On a phone, open the tailnet URL in Chrome and use *Add to Home screen*.
+
+`public/sw.js` exists only so the page stays installable; it caches nothing, because pib serves
+every asset with `cache-control: no-store` and the transcript arrives over SSE.
+
 ## From another device (Tailscale)
 
 pib listens on `127.0.0.1` only. Share it inside your tailnet with `tailscale serve` (MagicDNS and

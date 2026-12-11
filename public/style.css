@@ -24,6 +24,11 @@ body {
   height: 100%;
 }
 
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
 body {
   margin: 0;
   height: 100dvh;
@@ -54,6 +59,8 @@ body {
   flex: 1 1 auto;
   overflow-y: auto;
   overflow-x: hidden;
+  /* Standalone, a pull past the top would reload the page and drop the stream. */
+  overscroll-behavior-y: contain;
   scrollbar-width: thin;
   scrollbar-color: var(--sel) transparent;
 }

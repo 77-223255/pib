@@ -658,6 +658,12 @@ function parseUrl(raw) {
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+  ".ico": "image/x-icon",
   ".js": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".woff2": "font/woff2",
@@ -723,6 +729,34 @@ async function serveStatic(res, pathname) {
   });
   res.end(body);
   return true;
+}
+
+// Android installs the page as an app from this: its own icon and splash screen,
+// a standalone window, and the theme's color on the system bar.
+function serveManifest(res) {
+  const body = JSON.stringify({
+    id: "/",
+    name: "pib",
+    short_name: "pib",
+    description: "pi coding agent in a terminal-like web UI",
+    lang: "zh-CN",
+    start_url: "/",
+    scope: "/",
+    display: "standalone",
+    background_color: theme.bg,
+    theme_color: theme.bg,
+    icons: [
+      { src: "/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
+      { src: "/icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
+      { src: "/icon-512.png", sizes: "512x512", type: "image/png", purpose: "monochrome" },
+      { src: "/icon-maskable-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
+    ],
+  });
+  res.writeHead(200, {
+    "content-type": "application/manifest+json; charset=utf-8",
+    "cache-control": "no-store",
+  });
+  res.end(body);
 }
 
 function injectTheme(html) {
@@ -957,6 +991,10 @@ async function route(req, res) {
       `</g></svg>`;
     res.writeHead(200, { "content-type": "image/svg+xml", "cache-control": "no-store" });
     return res.end(svg);
+  }
+
+  if (req.method === "GET" && url.pathname === "/manifest.webmanifest") {
+    return serveManifest(res);
   }
 
   if (req.method === "GET" && url.pathname === "/api/events") {

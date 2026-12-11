@@ -698,8 +698,8 @@
       (live
         ? ""
         : `<span class="think-status">` +
-          (b.durationMs == null ? "" : `<span class="meta">${fmtDur(b.durationMs)}</span>`) +
-          (!lines ? "" : `<span class="meta">${lines}</span>`) +
+          (b.durationMs == null ? "" : `<span class="meta dur">${fmtDur(b.durationMs)}</span>`) +
+          (!lines ? "" : `<span class="meta lines">${lines}</span>`) +
           `</span>`) +
       `</button>` +
       (open ? `<div class="think-t">${esc(b.text)}</div>` : "") +

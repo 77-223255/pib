@@ -475,14 +475,15 @@ body {
   animation: pulse 1.6s ease-in-out infinite;
 }
 
-/* The numbers close the row on the right, in the same voice as the tool bars. */
+/* The numbers close the row on the right, and they are read, not glanced at:
+   both of them in the bright value the tool bars give a duration. */
 .think-status {
   display: inline-flex;
   gap: 0.6em;
   margin-left: auto;
   /* The same inset the tool bars give their own numbers, so the columns line up. */
   padding-right: 0.8em;
-  color: color-mix(in srgb, var(--fg) 58%, var(--bg));
+  color: var(--fg);
   white-space: nowrap;
 }
 

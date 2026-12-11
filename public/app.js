@@ -695,8 +695,12 @@
       `<div class="think${live ? " live" : ""}${open ? " open" : ""}">` +
       `<button class="think-h" type="button" data-i="${index}" aria-expanded="${open}">` +
       `<span class="name">${live ? "thinking…" : "thinking"}</span>` +
-      (live || b.durationMs == null ? "" : `<span class="meta">${fmtDur(b.durationMs)}</span>`) +
-      (live || !lines ? "" : `<span class="meta">${lines}</span>`) +
+      (live
+        ? ""
+        : `<span class="think-status">` +
+          (b.durationMs == null ? "" : `<span class="meta">${fmtDur(b.durationMs)}</span>`) +
+          (!lines ? "" : `<span class="meta">${lines}</span>`) +
+          `</span>`) +
       `</button>` +
       (open ? `<div class="think-t">${esc(b.text)}</div>` : "") +
       `</div>`

@@ -397,14 +397,16 @@ body {
   animation: pulse 1.6s ease-in-out infinite;
 }
 
-.think-h .meta,
-.think-h .more {
+.think-h .meta {
   color: var(--faint);
 }
 
-.think-h:hover .name,
-.think-h:hover .more {
+.think-h:hover .name {
   color: var(--fg);
+}
+
+.think-h:hover .meta {
+  color: var(--dim);
 }
 
 .think-t {

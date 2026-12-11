@@ -782,7 +782,6 @@
       `<button class="think-h" type="button" data-i="${index}" aria-expanded="${open}">` +
       `<span class="name">${live ? "thinking…" : "thinking"}</span>` +
       (live || !lines ? "" : `<span class="meta">· ${lines} ${lines === 1 ? "line" : "lines"}</span>`) +
-      `<span class="more">${open ? "hide" : "show"}</span>` +
       `</button>` +
       (open ? `<div class="think-t">${esc(b.text)}</div>` : "") +
       `</div>`

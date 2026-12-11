@@ -1,6 +1,7 @@
 // pib server: one pi RPC child, one browser page, nothing else.
 import { execFileSync, spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { gzipSync } from "node:zlib";
+import { createHash, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { readFileSync, statSync, truncateSync, watch } from "node:fs";
 import { open, readFile, readdir, realpath, stat, unlink } from "node:fs/promises";
@@ -721,7 +722,11 @@ async function serveMedia(res, url) {
   }
 }
 
-async function serveStatic(res, pathname) {
+// Vendor bundles are the bulk of a cold start and they never change between
+// builds of this file, so keep their gzip in memory and hand out 304s.
+const gzipCache = new Map();
+
+async function serveStatic(req, res, pathname) {
   const rel = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
   const file = path.resolve(PUBLIC_DIR, rel);
   if (!file.startsWith(PUBLIC_DIR + path.sep)) return false;
@@ -731,16 +736,38 @@ async function serveStatic(res, pathname) {
   } catch {
     return false;
   }
-  if (rel === "index.html") {
-    body = Buffer.from(injectTheme(body.toString("utf8")));
+  const dynamic = rel === "index.html";
+  if (dynamic) body = Buffer.from(injectTheme(body.toString("utf8")));
+
+  const etag = `"${createHash("sha1").update(body).digest("base64url").slice(0, 16)}"`;
+  if (req.headers["if-none-match"] === etag) {
+    res.writeHead(304, { etag, "cache-control": "no-cache" });
+    res.end();
+    return true;
   }
-  const ext = path.extname(file);
-  res.writeHead(200, {
-    "content-type": MIME[ext] || "application/octet-stream",
-    // local tool: never let the browser pin an old UI
-    "cache-control": "no-store",
-  });
-  res.end(body);
+
+  const type = MIME[path.extname(file)] || "application/octet-stream";
+  const headers = {
+    "content-type": type,
+    // Revalidate every load so a restart is picked up, but let 304 do the work.
+    "cache-control": "no-cache",
+    etag,
+    vary: "accept-encoding",
+  };
+  const compressible = /^(text\/|application\/(json|javascript)|image\/svg)/.test(type);
+  let out = body;
+  if (compressible && /\bgzip\b/.test(String(req.headers["accept-encoding"] || ""))) {
+    const key = `${file}:${body.length}`;
+    let gz = gzipCache.get(key);
+    if (!gz) {
+      gz = gzipSync(body);
+      gzipCache.set(key, gz);
+    }
+    out = gz;
+    headers["content-encoding"] = "gzip";
+  }
+  res.writeHead(200, headers);
+  res.end(out);
   return true;
 }
 
@@ -1079,7 +1106,7 @@ async function route(req, res) {
   }
 
   if (req.method === "GET" || req.method === "HEAD") {
-    if (await serveStatic(res, pathname)) return;
+    if (await serveStatic(req, res, pathname)) return;
   }
 
   res.writeHead(404, { "content-type": "text/plain" });

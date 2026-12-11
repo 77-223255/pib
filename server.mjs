@@ -259,46 +259,67 @@ let replay = [];
 
 function trackReplay(rec) {
   const t = rec.type;
+  // A turn can be replayed as: the answer being written, plus the latest state
+  // of every tool it started — tools run in parallel, so one slot is not enough.
+  if (t === "agent_start" || t === "agent_settled") {
+    replay = [];
+    return;
+  }
+  const dropAnswer = () => {
+    replay = replay.filter((e) => e.type !== "message_start" && e.type !== "message_update");
+  };
   if (t === "message_start") {
-    if (rec.message && rec.message.role === "assistant") replay = [rec];
+    if (rec.message?.role === "assistant") {
+      dropAnswer();
+      replay.push(rec);
+    }
     return;
   }
   if (t === "message_end") {
-    if (rec.message && rec.message.role === "assistant") replay = [];
+    if (rec.message?.role === "assistant") dropAnswer();
     return;
   }
   if (t === "tool_execution_start") {
-    replay = [rec];
+    replay = replay.filter((e) => !(e.type === "tool_execution_start" && e.toolCallId === rec.toolCallId));
+    replay.push(rec);
     return;
   }
   if (t === "tool_execution_update") {
-    // Only the latest partial result matters.
     const i = replay.findIndex((e) => e.type === "tool_execution_update" && e.toolCallId === rec.toolCallId);
     if (i >= 0) replay[i] = rec;
     else replay.push(rec);
     return;
   }
-  if (t === "tool_execution_end" || t === "agent_start" || t === "agent_settled") {
-    replay = [];
+  if (t === "tool_execution_end") {
+    // The end carries the result, so the start and the partials are noise now.
+    replay = replay.filter((e) => !(e.toolCallId === rec.toolCallId && e.type !== "tool_execution_end"));
+    replay.push(rec);
     return;
   }
-  if (!replay.length) return;
-  const e = rec.assistantMessageEvent;
-  if (t === "message_update" && e && (e.type === "text_delta" || e.type === "thinking_delta")) {
-    const prev = replay[replay.length - 1];
-    const pe = prev.type === "message_update" ? prev.assistantMessageEvent : null;
-    if (pe && pe.type === e.type && pe.contentIndex === e.contentIndex) {
-      // A new record: the old one may already sit in a client's queue, and
-      // growing it there would send the same text twice on reconnect.
-      replay[replay.length - 1] = {
-        ...rec,
-        usage: rec.usage || prev.usage,
-        assistantMessageEvent: { ...e, delta: (pe.delta || "") + (e.delta || "") },
-      };
-      return;
+  if (t === "message_update") {
+    const e = rec.assistantMessageEvent;
+    if (e && (e.type === "text_delta" || e.type === "thinking_delta")) {
+      const key = `${e.type}:${e.contentIndex}`;
+      const i = replay.findLastIndex(
+        (x) =>
+          x.type === "message_update" &&
+          x.assistantMessageEvent &&
+          `${x.assistantMessageEvent.type}:${x.assistantMessageEvent.contentIndex}` === key,
+      );
+      if (i >= 0) {
+        // A new record: the old one may already sit in a client's queue, and
+        // growing it there would send the same text twice on reconnect.
+        const prev = replay[i];
+        replay[i] = {
+          ...rec,
+          usage: rec.usage || prev.usage,
+          assistantMessageEvent: { ...e, delta: (prev.assistantMessageEvent.delta || "") + (e.delta || "") },
+        };
+        return;
+      }
     }
+    replay.push(rec);
   }
-  replay.push(rec);
 }
 
 // Strict JSONL framing on LF only (see pi docs: readline splits on U+2028).
@@ -924,7 +945,7 @@ async function handleStop(req, res) {
   }
 }
 
-async function bootstrap(client) {
+async function bootstrap(client, known = {}) {
   let events = [];
   let epoch = eventSeq;
   try {
@@ -957,6 +978,26 @@ async function bootstrap(client) {
       bytes += size;
     }
     kept.reverse();
+    // A reconnect usually needs the last few messages, not the whole session.
+    // Only a page that says how much it already has gets the delta.
+    let append = false;
+    let out = kept;
+    let omitted = all.length - kept.length;
+    if (
+      Number.isInteger(known.since) &&
+      known.since >= 0 &&
+      known.since <= all.length &&
+      known.session &&
+      known.session === (s.sessionId || "")
+    ) {
+      const delta = all.slice(known.since);
+      const size = delta.reduce((n, m) => n + JSON.stringify(m).length + 2, 0);
+      if (delta.length <= 400 && size <= HISTORY_BUDGET) {
+        append = true;
+        out = delta;
+        omitted = 0;
+      }
+    }
     client.send({
       type: "hello",
       cwd: sessionDir,
@@ -965,14 +1006,16 @@ async function bootstrap(client) {
       theme,
       dead: piDead,
       queue: lastQueue,
+      append,
+      count: all.length,
       state: {
         model: s.model || null,
         thinkingLevel: s.thinkingLevel || null,
         isStreaming: streaming,
         sessionId: s.sessionId || null,
       },
-      messages: kept,
-      omitted: all.length - kept.length,
+      messages: out,
+      omitted,
     });
     events = replay.slice();
     if (events.length) client.send({ type: "replay", events });
@@ -1122,6 +1165,9 @@ async function route(req, res) {
   }
 
   if (req.method === "GET" && url.pathname === "/api/events") {
+    const sinceRaw = url.searchParams.get("since");
+    const since = sinceRaw == null ? null : Number(sinceRaw);
+    const session = String(url.searchParams.get("session") || "");
     res.writeHead(200, {
       "content-type": "text/event-stream",
       "cache-control": "no-cache, no-transform",
@@ -1157,7 +1203,7 @@ async function route(req, res) {
         res.end();
       } catch {}
     });
-    bootstrap(client).catch(() => {});
+    bootstrap(client, { since, session }).catch(() => {});
     return;
   }
 

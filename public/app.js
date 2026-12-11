@@ -43,6 +43,7 @@
     images: [],
     instance: null,
     sessionId: null,
+    history: { session: "", count: 0 },
   };
 
   const R = { open: false, loading: false, all: [], scope: "cwd", items: [], index: 0, pendingDelete: null, error: "" };
@@ -894,6 +895,30 @@
     stick = true;
   }
 
+  // Everything stays in S.messages (the session file has it all); only the
+  // newest nodes are kept in the page, so a long day does not turn the
+  // transcript into a thousand-element scroll.
+  const MAX_NODES = 400;
+
+  function trimTranscript() {
+    let over = S.messages.filter((m) => m._node).length - MAX_NODES;
+    if (over <= 0) return;
+    for (const m of S.messages) {
+      if (over <= 0) break;
+      if (!m._node) continue;
+      m._node.remove();
+      m._node = null;
+      over -= 1;
+    }
+    if (!transcript._cut) {
+      const note = document.createElement("div");
+      note.className = "msg";
+      note.innerHTML = `<div class="note">earlier messages are in the session file</div>`;
+      transcript.prepend(note);
+      transcript._cut = true;
+    }
+  }
+
   function push(msg) {
     const pinned = stick;
     const node = document.createElement("div");
@@ -902,6 +927,7 @@
     msg._node = node;
     S.messages.push(msg);
     paint(node, msg);
+    trimTranscript();
     if (pinned) pinBottom();
     return msg;
   }
@@ -916,6 +942,7 @@
 
   function renderAll() {
     transcript.innerHTML = "";
+    transcript._cut = false;
     const frag = document.createDocumentFragment();
     for (const msg of S.messages) {
       const node = document.createElement("div");
@@ -925,6 +952,7 @@
       paint(node, msg);
     }
     transcript.appendChild(frag);
+    trimTranscript();
     renderQueued();
     pinBottom();
     updateJump();
@@ -1820,8 +1848,27 @@
     S.phase = S.streaming ? "running" : "idle";
     S.pending = [];
     applyTheme(d.theme);
+    if (d.append) {
+      // Only what arrived while this page was away. Drop the answers that were
+      // still streaming (the replay rebuilds them) and any bubble whose prompt
+      // is now in the history.
+      while (S.messages.length && S.messages[S.messages.length - 1].live) S.messages.pop();
+      const shown = new Set(S.pending.filter((q) => q.shown).map((q) => q.text));
+      for (const m of fromPiMessages(d.messages || [])) {
+        if (m.role === "user" && shown.has(m.text)) continue;
+        m.live = false;
+        push(m);
+      }
+      S.history.count = d.count || S.history.count;
+      if (d.state && d.state.sessionId) S.history.session = d.state.sessionId;
+      if (d.queue) reconcileQueued([...(d.queue.steering || []), ...(d.queue.followUp || [])]);
+      updateStatus();
+      return;
+    }
     S.messages = fromPiMessages(d.messages || []);
     for (const m of S.messages) m.live = false;
+    S.history.count = d.count || S.messages.length;
+    if (d.state && d.state.sessionId) S.history.session = d.state.sessionId;
     if (d.omitted) S.messages.unshift({ role: "note", text: `${d.omitted} earlier messages not shown` });
     contextFromMessages(d.messages || []);
     if (d.queue) reconcileQueued([...(d.queue.steering || []), ...(d.queue.followUp || [])]);
@@ -2332,16 +2379,45 @@
 
   // One connection; the browser owns the retry: the server says `retry: 1000`
   // and EventSource reconnects on its own.
-  const source = new EventSource("/api/events");
-  source.onmessage = (event) => {
-    let rec;
-    try {
-      rec = JSON.parse(event.data);
-    } catch {
-      return;
+  // Reconnecting means asking for what happened since this page's last hello,
+  // and a browser-reused EventSource keeps its original URL. Owning the retry
+  // is the price of sending only the new messages.
+  let source = null;
+  let retry = 1000;
+  let retryTimer = 0;
+
+  function connect() {
+    clearTimeout(retryTimer);
+    if (source) {
+      const old = source;
+      source = null;
+      old.close();
     }
-    handle(rec);
-  };
+    const es = new EventSource(
+      `/api/events?since=${S.history.count}&session=${encodeURIComponent(S.history.session)}`,
+    );
+    source = es;
+    es.onmessage = (event) => {
+      let rec;
+      try {
+        rec = JSON.parse(event.data);
+      } catch {
+        return;
+      }
+      if (rec.type === "hello") retry = 1000;
+      handle(rec);
+    };
+    es.onerror = () => {
+      if (es !== source) return;
+      source = null;
+      es.close();
+      clearTimeout(retryTimer);
+      retryTimer = setTimeout(connect, retry);
+      retry = Math.min(retry * 2, 15000);
+    };
+  }
+
+  connect();
 
   document.addEventListener("dragover", (e) => {
     if (e.dataTransfer && Array.from(e.dataTransfer.items).some((i) => i.kind === "file")) e.preventDefault();

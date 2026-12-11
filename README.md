@@ -71,7 +71,8 @@ In menus: `↑`/`↓` move, `Enter` select, `Esc` close, `Tab` completes a slash
 Images can be pasted or dropped. They appear in the composer at their natural size, capped at
 `min(28vh, 300px)`; the attachment area is capped at `min(32vh, 340px)` and scrolls, so many images
 cannot grow the composer without bound. The prompt stops growing at five lines and scrolls; a pasted
-block over 12 lines becomes a `▤ N lines` tag.
+block over 12 lines becomes a `▤ N lines` tag. Enter sends, Shift+Enter breaks the line, and the
+`↑` button next to the prompt sends the same way — it is there for touch screens.
 
 While the agent runs, a new prompt is queued by pi (steering) instead of joining the transcript. It
 stays pinned below the live answer, labelled `queued`, and moves into the conversation only when pi
@@ -80,11 +81,12 @@ pi's own (one steering message at a time by default). Stopping (Esc / ■) clear
 its text back in the editor, so an interrupted queue does not start another run.
 
 `$...$` and `$$...$$` render with KaTeX. Code is highlighted with highlight.js. Every tool call is
-one block whose background shows its state (running, done, failed). Inside, tools get their own
-layout: bash (command and full output), read/write (highlighted source), edit (coloured diff),
-codemode (highlighted script); other tools show their arguments and output. Output is never cut:
-long output scrolls inside the block, and pi's truncation note still names the full-output file.
-Images, durations and errors from tool results are shown in the same block.
+one block: while the tool runs the box takes that tool's own color (read blue, bash orange, edit
+violet, and so on), then the background turns green when it is done and red when it failed. Inside,
+tools get their own layout: bash (command and full output), read/write (highlighted source), edit
+(coloured diff), codemode (highlighted script); other tools show their arguments and output. Output
+is never cut: long output scrolls inside the block, and pi's truncation note still names the
+full-output file. Images, durations and errors from tool results are shown in the same block.
 
 ## Notes
 
@@ -92,6 +94,8 @@ Images, durations and errors from tool results are shown in the same block.
   go back over HTTP. One page, one session, one child process. Reloading mid-run replays the
   events since the last save, so the streaming answer and the running tool come back.
 - Markdown links open in a new tab; the chat itself never navigates away.
+- The transcript follows the newest line, including images that decode after the frame is painted.
+  Scrolling up stops the follow; `↓ latest` jumps back to the newest line.
 - A reply can show a local image with `![alt](/absolute/path.png)`; pib serves image files under your
   home directory or `/tmp` through `/api/media`. Data URLs work too.
 - Sessions are pi's own, under `~/.pi/agent/sessions`.

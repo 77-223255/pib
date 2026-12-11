@@ -8,6 +8,7 @@
   const queuedEl = $("queued");
   const input = $("input");
   const stopBtn = $("stop");
+  const sendBtn = $("send");
   const jumpBtn = $("jump");
   const attachmentsEl = $("attachments");
   const caretEl = $("caret");
@@ -685,7 +686,7 @@
     }
     const state = b.running ? " running" : b.isError ? " err" : " ok";
     return (
-      `<div class="tool${state}">` +
+      `<div class="tool${state}" data-tool="${esc(name)}">` +
       `<div class="tool-h"><span class="name">${esc(name)}</span>` +
       (target ? `<span class="args">${esc(target)}</span>` : "") +
       toolMeta(b) +
@@ -703,7 +704,7 @@
     const lines = lineCount(text);
     const state = m.cancelled || (exit != null && exit !== 0) ? " err" : " ok";
     return (
-      `<div class="tool${state}">` +
+      `<div class="tool${state}" data-tool="shell">` +
       `<div class="tool-h"><span class="name">shell</span>` +
       (m.command ? `<span class="args">${esc(oneLine(m.command, 200))}</span>` : "") +
       `<span class="meta">` +
@@ -813,7 +814,7 @@
   function flush() {
     frame = 0;
     lastFlush = performance.now();
-    const pinned = nearBottom();
+    const pinned = stick;
     for (const msg of dirty) {
       const i = S.messages.indexOf(msg);
       if (i >= 0) paint(S.nodes[i], msg, i === S.messages.length - 1);
@@ -823,6 +824,12 @@
     if (pinned) pinBottom();
     updateJump();
   }
+
+  // Content can grow after the paint — an image decoding, a tool box
+  // expanding — so follow the newest line by intent (stick) rather than by
+  // where the scroll bar happened to be when the frame was scheduled.
+  let stick = true;
+  let lastTop = 0;
 
   function nearBottom() {
     return logEl.scrollTop + logEl.clientHeight >= logEl.scrollHeight - 60;
@@ -835,10 +842,11 @@
 
   function pinBottom() {
     logEl.scrollTop = logEl.scrollHeight;
+    stick = true;
   }
 
   function push(msg) {
-    const pinned = nearBottom();
+    const pinned = stick;
     const node = document.createElement("div");
     node.className = "msg";
     transcript.appendChild(node);
@@ -1027,6 +1035,11 @@
     const maxLines = Math.max(2, Math.min(5, Math.floor((window.innerHeight * 0.35) / line)));
     input.style.height = Math.min(input.scrollHeight, line * maxLines) + "px";
     updateCaret();
+    syncSend();
+  }
+
+  function syncSend() {
+    sendBtn.disabled = !(input.value.trim() || S.blocks.length || S.images.length);
   }
 
   function renderAttachments() {
@@ -1034,6 +1047,7 @@
     attachmentsEl.innerHTML = S.images
       .map((img) => `<img class="attach-img" src="${esc(img.url)}" alt="">`)
       .join("");
+    syncSend();
   }
 
   async function addImage(file) {
@@ -1065,6 +1079,7 @@
         return `<span class="tag">▤ ${lines} lines</span>`;
       })
       .join("");
+    syncSend();
   }
 
   // ------------------------------------------------------------ slash completion
@@ -2118,6 +2133,10 @@
   document.addEventListener("click", () => setTimeout(updateCaret, 0));
   document.addEventListener("keyup", updateCaret);
   stopBtn.addEventListener("click", stop);
+  sendBtn.addEventListener("click", () => {
+    send();
+    input.focus({ preventScroll: true });
+  });
 
   document.addEventListener(
     "keydown",
@@ -2219,7 +2238,24 @@
     files.forEach((f) => addImage(f));
   });
 
-  logEl.addEventListener("scroll", () => updateJump(), { passive: true });
+  logEl.addEventListener(
+    "scroll",
+    () => {
+      // Only a real move unsticks: growing content leaves scrollTop alone.
+      if (nearBottom()) stick = true;
+      else if (logEl.scrollTop < lastTop - 1) stick = false;
+      lastTop = logEl.scrollTop;
+      updateJump();
+    },
+    { passive: true },
+  );
+
+  // Images and expanding tool boxes grow the transcript after the frame is
+  // painted; keep the view on the newest line if that is where the reader is.
+  new ResizeObserver(() => {
+    if (stick) pinBottom();
+    else updateJump();
+  }).observe(transcript);
 
   jumpBtn.addEventListener("click", () => {
     pinBottom();

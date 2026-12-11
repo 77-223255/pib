@@ -9,6 +9,7 @@
   --syn-peach: #ffa657;
   --syn-yellow: #ffd166;
   --syn-red: #ff7b72;
+  --syn-pink: #ff9ecb;
   --syn-text: #e6edf3;
   --syn-subtext: #c9d1d9;
   --syn-overlay: #9198a1;
@@ -287,25 +288,60 @@ body {
   overflow-wrap: anywhere;
 }
 
-/* Tool calls: one rectangle per call. The background carries the state
-   (pending, done, failed), like pi's terminal tool blocks. */
+/* Tool calls: one rectangle per call. While a tool runs its box takes the
+   tool's own color; the wash turns green when it is done and red when it
+   failed, the way pi's terminal blocks change state. */
 .tool {
+  --hue: var(--accent);
   margin: 0.55em 0;
   padding: 0.4em 0.8em 0.5em;
-  background: color-mix(in srgb, var(--fg) 6%, var(--bg));
-  border-radius: 2px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--syn-green) 24%, var(--bg));
+  background: hsl(from var(--syn-green) h calc(s * 0.7) 21%);
 }
 
 .tool.running {
-  background: color-mix(in srgb, var(--fg) 10%, var(--bg));
-}
-
-.tool.ok {
-  background: color-mix(in srgb, var(--green) 8%, var(--bg));
+  background: color-mix(in srgb, var(--hue) 31%, var(--bg));
+  background: hsl(from var(--hue) h calc(s * 0.75) 23%);
 }
 
 .tool.err {
-  background: color-mix(in srgb, var(--red) 13%, var(--bg));
+  background: color-mix(in srgb, var(--syn-red) 28%, var(--bg));
+  background: hsl(from var(--syn-red) h calc(s * 0.7) 22%);
+}
+
+.tool[data-tool="read"] {
+  --hue: var(--syn-blue);
+}
+
+.tool[data-tool="write"] {
+  --hue: var(--syn-green);
+}
+
+.tool[data-tool="edit"] {
+  --hue: var(--syn-mauve);
+}
+
+.tool[data-tool="bash"],
+.tool[data-tool="shell"] {
+  --hue: var(--syn-peach);
+}
+
+.tool[data-tool="grep"],
+.tool[data-tool="find"],
+.tool[data-tool="ls"] {
+  --hue: var(--syn-teal);
+}
+
+.tool[data-tool="web_fetch"],
+.tool[data-tool="web_search"],
+.tool[data-tool="tool_search"] {
+  --hue: var(--syn-sky);
+}
+
+.tool[data-tool="codemode"],
+.tool[data-tool="subagent"] {
+  --hue: var(--syn-pink);
 }
 
 .tool-h {
@@ -320,13 +356,13 @@ body {
 }
 
 .tool-h .name {
-  color: var(--fg);
+  color: var(--hue);
   font-weight: 600;
 }
 
 .tool-h .args {
   min-width: 0;
-  color: var(--dim);
+  color: color-mix(in srgb, var(--fg) 72%, var(--bg));
   overflow-wrap: anywhere;
 }
 
@@ -334,13 +370,21 @@ body {
   display: inline-flex;
   gap: 0.7em;
   margin-left: auto;
-  color: var(--faint);
+  color: color-mix(in srgb, var(--fg) 58%, var(--bg));
   font-size: 0.92em;
   white-space: nowrap;
 }
 
 .tool .exit {
-  color: var(--red);
+  color: var(--fg);
+}
+
+.tool .dur {
+  color: var(--fg);
+}
+
+.tool.running .dur {
+  animation: pulse 1.6s ease-in-out infinite;
 }
 
 .tool-o {
@@ -385,7 +429,7 @@ body {
 }
 
 .tool-args {
-  color: var(--faint);
+  color: color-mix(in srgb, var(--fg) 62%, var(--bg));
   max-height: 14em;
 }
 
@@ -456,6 +500,16 @@ body {
 @keyframes blink {
   50% {
     opacity: 0;
+  }
+}
+
+@keyframes pulse {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
   }
 }
 
@@ -771,6 +825,37 @@ body {
 
 #stop:hover {
   color: var(--red);
+}
+
+/* Send: a tap target for touch screens, a hint on desktop. */
+#send {
+  flex: 0 0 auto;
+  padding: 0 7px;
+  border: 1px solid var(--sel);
+  border-radius: 3px;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  line-height: 1.45;
+  cursor: pointer;
+}
+
+#send:disabled {
+  border-color: transparent;
+  color: var(--faint);
+  cursor: default;
+}
+
+#send:not(:disabled):hover {
+  background: var(--sel);
+}
+
+@media (pointer: coarse) {
+  #send {
+    min-width: 2.4em;
+    min-height: 2em;
+    font-size: 1.1em;
+  }
 }
 
 /* ----- jump to latest ----- */

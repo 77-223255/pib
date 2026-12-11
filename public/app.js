@@ -807,6 +807,45 @@
 
   const byKey = (node, key) => node.querySelector(`[data-key="${CSS.escape(key)}"]`);
 
+  const HEAD = ".tool-h, .think-h";
+
+  // How tall this row would be with its body folded away. Measured from a
+  // throwaway clone, because the real one is still showing the body.
+  function foldedHeight(el) {
+    const clone = el.cloneNode(true);
+    for (const child of [...clone.children]) if (!child.matches(HEAD)) child.remove();
+    clone.style.cssText = "position:absolute;left:-9999px;top:0;right:0;height:auto;visibility:hidden";
+    el.parentElement.appendChild(clone);
+    const height = clone.getBoundingClientRect().height;
+    clone.remove();
+    return height;
+  }
+
+  // Closing animates the row that is still on screen, then asks for the paint
+  // that will drop the body: the other way round there is nothing left to
+  // animate. Ease-out, no spring — a fold that bounces open again would read
+  // as hesitation, and closing is the one direction that should feel final.
+  function foldRow(el, done) {
+    const from = el.getBoundingClientRect().height;
+    const to = foldedHeight(el);
+    if (!el.isConnected || Math.abs(from - to) < 2) return done();
+    el.style.overflow = "hidden";
+    const anim = el.animate([{ height: `${from}px` }, { height: `${to}px` }], {
+      duration: 180,
+      easing: "cubic-bezier(.2, 0, .2, 1)",
+    });
+    for (const child of [...el.children]) {
+      if (child.matches(HEAD)) continue;
+      child.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 120, easing: "ease-out", fill: "forwards" });
+    }
+    const finish = () => {
+      el.style.overflow = "";
+      done();
+    };
+    anim.onfinish = finish;
+    anim.oncancel = finish;
+  }
+
   function paint(node, msg) {
     node._msg = msg;
     let html;
@@ -2592,10 +2631,13 @@
     const wasOpen = b.open === true;
     b.open = !wasOpen;
     const row = head.closest(".tool, .think");
-    // Opening grows the row out of the folded bar; closing is just the paint
-    // that drops the body. A row that leaves instantly reads as "it is gone",
-    // which is what closing means, and it cannot fight a streaming repaint.
-    if (row && !wasOpen && !reduced()) {
+    if (row && !reduced()) {
+      if (wasOpen) {
+        // Closing folds the row that is still here, then paints it away.
+        foldRow(row, () => schedule(msg));
+        return;
+      }
+      // Opening grows the row out of the folded bar, on the spring.
       if (!msg._grow) msg._grow = new Map();
       msg._grow.set(row.dataset.key, row.getBoundingClientRect().height);
     }

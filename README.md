@@ -152,8 +152,9 @@ its own, at full strength while the model is still writing. Inside, tools get th
 layout: bash (command and full output), read/write (highlighted source), edit (coloured diff),
 codemode (highlighted script); other tools show their arguments and output. Folded, the bar says what
 the call touched — a path, a command, a query — and nothing else. Opened, that line wraps instead of
-being cut, and the row grows out of the folded bar on the same spring. Closing does not animate: the
-paint drops the body and the row is gone, which is what closing means.
+being cut, and the row grows out of the folded bar on the same spring. Closing folds back on an
+ease-out — quicker than the way in, and without the spring: a fold that bounces open again reads as
+hesitation.
 Output is never cut: long output scrolls inside the block, and pi's truncation note still names the
 full-output file. Images and errors from tool results are shown in the same block.
 

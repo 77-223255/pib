@@ -433,6 +433,19 @@ function isSessionPath(file) {
   return resolved.startsWith(SESSION_DIR + path.sep) && resolved.endsWith(".jsonl");
 }
 
+// Switching, creating, cloning and deleting all move the same state; running
+// them concurrently lets two devices interleave a check and a change.
+let sessionMutation = Promise.resolve();
+
+function withSessionLock(fn) {
+  const run = sessionMutation.then(fn, fn);
+  sessionMutation = run.then(
+    () => {},
+    () => {},
+  );
+  return run;
+}
+
 async function syncSessionId() {
   try {
     const state = await rpc({ type: "get_state" });
@@ -454,38 +467,42 @@ async function handleSessions(req, res) {
 }
 
 async function handleSwitchSessions(req, res) {
-  let body;
-  try {
-    body = await readBody(req);
-  } catch (e) {
-    return json(res, 400, { ok: false, error: String(e.message || e) });
-  }
-  const file = String(body.path || "");
-  if (!isSessionPath(file)) return json(res, 400, { ok: false, error: "invalid session path" });
-  if (streaming) return json(res, 409, { ok: false, error: "a run is in progress" });
-  try {
-    await stat(file);
-    const result = await rpc({ type: "switch_session", sessionPath: file });
-    if (!result.success) return json(res, 400, { ok: false, error: result.error || "switch failed" });
-    if (result.data?.cancelled) return json(res, 409, { ok: false, error: "switch was cancelled" });
-    await syncSessionId();
-    return json(res, 200, { ok: true });
-  } catch (e) {
-    return json(res, 500, { ok: false, error: String(e.message || e) });
-  }
+  return withSessionLock(async () => {
+    let body;
+    try {
+      body = await readBody(req);
+    } catch (e) {
+      return json(res, 400, { ok: false, error: String(e.message || e) });
+    }
+    const file = String(body.path || "");
+    if (!isSessionPath(file)) return json(res, 400, { ok: false, error: "invalid session path" });
+    if (streaming) return json(res, 409, { ok: false, error: "a run is in progress" });
+    try {
+      await stat(file);
+      const result = await rpc({ type: "switch_session", sessionPath: file });
+      if (!result.success) return json(res, 400, { ok: false, error: result.error || "switch failed" });
+      if (result.data?.cancelled) return json(res, 409, { ok: false, error: "switch was cancelled" });
+      await syncSessionId();
+      return json(res, 200, { ok: true });
+    } catch (e) {
+      return json(res, 500, { ok: false, error: String(e.message || e) });
+    }
+  });
 }
 
 async function handleNewSession(req, res) {
-  if (streaming) return json(res, 409, { ok: false, error: "a run is in progress" });
-  try {
-    const result = await rpc({ type: "new_session" });
-    if (!result.success) return json(res, 400, { ok: false, error: result.error || "new session failed" });
-    if (result.data?.cancelled) return json(res, 409, { ok: false, error: "new session was cancelled" });
-    await syncSessionId();
-    return json(res, 200, { ok: true });
-  } catch (e) {
-    return json(res, 500, { ok: false, error: String(e.message || e) });
-  }
+  return withSessionLock(async () => {
+    if (streaming) return json(res, 409, { ok: false, error: "a run is in progress" });
+    try {
+      const result = await rpc({ type: "new_session" });
+      if (!result.success) return json(res, 400, { ok: false, error: result.error || "new session failed" });
+      if (result.data?.cancelled) return json(res, 409, { ok: false, error: "new session was cancelled" });
+      await syncSessionId();
+      return json(res, 200, { ok: true });
+    } catch (e) {
+      return json(res, 500, { ok: false, error: String(e.message || e) });
+    }
+  });
 }
 
 async function handleDeleteSession(req, res) {
@@ -497,17 +514,25 @@ async function handleDeleteSession(req, res) {
   }
   const file = String(body.path || "");
   if (!isSessionPath(file)) return json(res, 400, { ok: false, error: "invalid session path" });
-  try {
-    const head = await readSessionHead(file);
-    if (!head) return json(res, 400, { ok: false, error: "not a session file" });
-    if (head.header.id === currentSessionId) {
-      return json(res, 409, { ok: false, error: "cannot delete the current session" });
+  return withSessionLock(async () => {
+    try {
+      const head = await readSessionHead(file);
+      if (!head) return json(res, 400, { ok: false, error: "not a session file" });
+      // The cached id can be stale or null (before the first page connects),
+      // and deleting the file pi is writing loses the history silently.
+      let current = null;
+      try {
+        const state = await rpc({ type: "get_state" });
+        if (state.success && state.data?.sessionFile) current = path.resolve(state.data.sessionFile);
+      } catch {}
+      const isCurrent = current ? path.resolve(file) === current : head.header.id === currentSessionId;
+      if (isCurrent) return json(res, 409, { ok: false, error: "cannot delete the current session" });
+      await unlink(file);
+      return json(res, 200, { ok: true, deleted: file });
+    } catch (e) {
+      return json(res, 500, { ok: false, error: String(e.message || e) });
     }
-    await unlink(file);
-    return json(res, 200, { ok: true, deleted: file });
-  } catch (e) {
-    return json(res, 500, { ok: false, error: String(e.message || e) });
-  }
+  });
 }
 
 // ---------------------------------------------------------------- local commands

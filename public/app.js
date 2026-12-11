@@ -13,7 +13,6 @@
   const jumpBtn = $("jump");
   const progress = $("progress");
   const progressBar = $("progress-bar");
-  const progressHead = $("progress-head");
 
   const zoom = $("zoom");
   const zoomImg = $("zoom-img");
@@ -938,18 +937,8 @@
       progressBar.style.width = pct ? meter + "%" : "0";
     }
     const level = pct > 90 ? "hot" : pct > 70 ? "warn" : "";
-    const live = S.streaming && !S.dead;
-    const key = level + (live ? " live" : "");
-    if (progress._key !== key) {
-      progress._key = key;
-      progress.className = level + (live ? " live" : "");
-    }
-    if (progressHead.hidden === live) progressHead.hidden = !live;
-    const headPx = Math.max(0, Math.round((progress.clientWidth * pct) / 100) - 3);
-    if (progressHead._px !== headPx) {
-      progressHead._px = headPx;
-      progressHead.style.left = headPx + "px";
-    }
+    // Nothing moves on its own: the line grows with the context and stops.
+    if (progress.className !== level) progress.className = level;
     const think = S.thinking || "";
     const phase = S.streaming ? S.phase || "running" : "idle";
     const running = phase !== "idle";

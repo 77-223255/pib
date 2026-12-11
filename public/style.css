@@ -728,35 +728,6 @@ button.tool-h .tool-status {
   background: var(--syn-red);
 }
 
-/* Running: the line stays plain, and one block at its head blinks like the
-   cursor of the terminal this page imitates. Nothing moves, nothing fades. */
-#progress-head {
-  position: absolute;
-  top: -2px;
-  left: 0;
-  width: 3px;
-  height: 6px;
-  background: var(--syn-green);
-}
-
-#progress.live #progress-head {
-  animation: blink 1s steps(2, jump-none) infinite;
-}
-
-#progress.warn #progress-head {
-  background: var(--syn-yellow);
-}
-
-#progress.hot #progress-head {
-  background: var(--syn-red);
-}
-
-@keyframes blink {
-  50% {
-    opacity: 0.1;
-  }
-}
-
 #composer .wrap {
   padding-top: 5px;
   padding-bottom: calc(13px + env(safe-area-inset-bottom, 0px));
@@ -1019,9 +990,6 @@ button.tool-h .tool-status {
 
 #jump:hover {
   color: #fff;
-  text-shadow:
-    0 0 4px var(--bg),
-    0 0 10px rgb(255 255 255 / 45%);
 }
 
 /* ----- slash completion ----- */

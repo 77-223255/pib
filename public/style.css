@@ -825,14 +825,26 @@ body {
   }
 }
 
-#stop {
+/* Stop and send are the same box, so their glyphs sit on one line and the
+   row stays aligned when the prompt grows. */
+#stop,
+#send {
   flex: 0 0 auto;
-  padding: 0 2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.7em;
+  height: 1.7em;
+  padding: 0;
   border: 0;
+  border-radius: 3px;
   background: none;
-  color: var(--faint);
   font: inherit;
-  line-height: 1.6;
+  line-height: 1;
+}
+
+#stop {
+  color: var(--faint);
   cursor: pointer;
 }
 
@@ -843,14 +855,7 @@ body {
 /* Send: a tap target for touch screens, a hint on desktop. Grey while there is
    nothing to send, the text color once there is, bright white under the pointer. */
 #send {
-  flex: 0 0 auto;
-  padding: 0 7px;
-  border: 0;
-  border-radius: 3px;
-  background: none;
   color: var(--fg);
-  font: inherit;
-  line-height: 1.45;
   cursor: pointer;
 }
 
@@ -864,10 +869,10 @@ body {
 }
 
 @media (pointer: coarse) {
+  #stop,
   #send {
-    min-width: 2.4em;
-    min-height: 2em;
-    font-size: 1.1em;
+    width: 2.2em;
+    height: 2.2em;
   }
 }
 

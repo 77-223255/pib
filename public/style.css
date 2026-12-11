@@ -827,26 +827,26 @@ body {
   color: var(--red);
 }
 
-/* Send: a tap target for touch screens, a hint on desktop. */
+/* Send: a tap target for touch screens, a hint on desktop. One look whether
+   or not there is text; it only brightens under the pointer. */
 #send {
   flex: 0 0 auto;
   padding: 0 7px;
   border: 0;
   border-radius: 3px;
   background: none;
-  color: var(--syn-text);
+  color: var(--fg);
   font: inherit;
   line-height: 1.45;
   cursor: pointer;
 }
 
 #send:disabled {
-  color: var(--faint);
   cursor: default;
 }
 
 #send:not(:disabled):hover {
-  background: var(--sel);
+  color: #fff;
 }
 
 @media (pointer: coarse) {

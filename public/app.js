@@ -56,6 +56,18 @@
   const C = { open: false, items: [], index: 0, all: null };
   const P = { open: false, kind: null, all: [], items: [], query: "", index: 0, loading: false, error: "" };
 
+  // One window, one session: the URL names it. "/" mints a new one; every
+  // other request is scoped to this page's session.
+  const pageMatch = /^\/s\/([^/]+)\/?$/.exec(location.pathname);
+  let SID = pageMatch ? decodeURIComponent(pageMatch[1]) : "";
+  let API = SID ? `/api/s/${encodeURIComponent(SID)}` : "";
+  const GLOBAL_API = /^\/api\/(sessions|session\/delete|quit|health|media)(?:[/?]|$)/;
+  function apiUrl(url) {
+    if (!API) return url;
+    if (GLOBAL_API.test(url)) return url;
+    return url.startsWith("/api/") ? API + url.slice(4) : url;
+  }
+
   const PIB_COMMANDS = [
     "/new",
     "/resume",
@@ -64,14 +76,13 @@
     "/session",
     "/thinking",
     "/model",
-    "/clone",
     "/copy",
     "/add",
     "/export",
     "/quit",
   ].map((name) => ({ name }));
 
-  const LOCAL_COMMANDS = new Set(["/compact", "/name", "/session", "/thinking", "/model", "/clone", "/export"]);
+  const LOCAL_COMMANDS = new Set(["/compact", "/name", "/session", "/thinking", "/model", "/export"]);
 
   // ------------------------------------------------------------ text utils
 
@@ -1587,7 +1598,7 @@
   }
 
   async function get(url) {
-    const res = await fetch(url);
+    const res = await fetch(apiUrl(url));
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.ok) throw new Error(data.error || res.statusText);
     return data;
@@ -1595,7 +1606,7 @@
 
   // The POSTs below differ only in what they do with the answer.
   async function post(url, body) {
-    const res = await fetch(url, {
+    const res = await fetch(apiUrl(url), {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -1606,12 +1617,19 @@
   }
 
   async function quitServer() {
+    // One window is one session, but /quit is still the whole app: make the
+    // cost of stopping every other window explicit before sending it.
     input.value = "";
     grow();
+    if (!window.confirm("Quit pib?\n\nThis stops the server and closes every open session. The session files are kept.")) {
+      return;
+    }
     try {
       await post("/api/quit");
     } catch {}
-    source.close();
+    try {
+      source?.close();
+    } catch {}
     S.streaming = false;
     S.pending = [];
     renderQueued();
@@ -1648,26 +1666,19 @@
     input.focus({ preventScroll: true });
   }
 
-  // `/new` and a session switch both reload, and the server's `state`
-  // broadcast arrives first and asks for a reload of its own: the page used to
-  // reload twice, and the second blank frame is the one you notice.
-  let reloading = false;
-  function reload() {
-    if (reloading) return;
-    reloading = true;
-    location.reload();
-  }
-
   async function newSession() {
     if (S.streaming) {
       push({ role: "note", tone: "err", text: "a run is in progress — stop it first" });
       return;
     }
+    // Mint in this session's folder, not the folder the server was started
+    // from: a page in ~/a must keep sending /new sessions to ~/a.
     try {
-      await post("/api/session/new");
-      reload();
+      const data = await post("/api/sessions", S.cwd ? { cwd: S.cwd } : {});
+      if (!data.id) throw new Error("no session id");
+      location.assign(`/s/${encodeURIComponent(data.id)}`);
     } catch (err) {
-      push({ role: "note", tone: "err", text: `/new failed: ${err.message}` });
+      push({ role: "note", tone: "err", text: `/new failed: ${err.message || err}` });
     }
   }
 
@@ -1686,7 +1697,6 @@
       const data = await post("/api/command", { text });
       if (data.state) applyState(data.state);
       if (data.note) push({ role: "note", text: data.note });
-      if (data.reload) setTimeout(() => location.reload(), 250);
     } catch (err) {
       push({ role: "note", tone: "err", text: `${text.split(/\s+/)[0]}: ${err.message || err}` });
     }
@@ -1923,7 +1933,10 @@
     renderResume();
     try {
       const data = await get("/api/sessions");
-      R.all = data.sessions || [];
+      R.all = (data.sessions || []).map((s) => ({
+        ...s,
+        current: s.id === (S.sessionId || S.history.session || SID),
+      }));
       applyResumeFilter();
     } catch (err) {
       R.error = String(err.message || err);
@@ -1971,13 +1984,9 @@
       renderResume();
       return;
     }
-    try {
-      await post("/api/session/switch", { path: item.path });
-      reload();
-    } catch (err) {
-      R.error = String(err.message || err);
-      renderResume();
-    }
+    // Switching is navigation: this window moves to that session's URL, and
+    // any other window already there stays attached as a second viewer.
+    location.assign(`/s/${encodeURIComponent(item.id)}`);
   }
 
   async function deleteResume() {
@@ -2012,6 +2021,14 @@
   // ------------------------------------------------------------ event handling
 
   function onHello(d) {
+    if (d.missing) {
+      // An empty session leaves no file; a server restart has nothing to
+      // reattach. Start a fresh one instead of showing a dead page.
+      if (SID) {
+        location.replace("/");
+        return;
+      }
+    }
     if (S.instance && d.instance && d.instance !== S.instance) {
       // the server restarted: reload so this tab runs the new assets
       location.reload();
@@ -2252,15 +2269,6 @@
     switch (rec.type) {
       case "hello":
         return onHello(rec);
-      case "state":
-        // Another device switched sessions: this page follows instead of
-        // stacking a new session's turns under the old transcript.
-        if (rec.sessionId && S.sessionId && rec.sessionId !== S.sessionId) {
-          if (!reloading) reload();
-          return;
-        }
-        if (rec.sessionId) S.sessionId = rec.sessionId;
-        return;
       case "replay":
         // Events missed while the page was reloading mid-run: rebuild the
         // streaming assistant message or the running tool.
@@ -2586,7 +2594,7 @@
       old.close();
     }
     const es = new EventSource(
-      `/api/events?since=${S.history.count}&session=${encodeURIComponent(S.history.session)}`,
+      apiUrl(`/api/events?since=${S.history.count}&session=${encodeURIComponent(S.history.session)}`),
     );
     source = es;
     es.onmessage = (event) => {
@@ -2609,7 +2617,25 @@
     };
   }
 
-  connect();
+  async function boot() {
+    if (!SID) {
+      try {
+        const data = await post("/api/sessions", {});
+        if (!data.id) throw new Error("no session id");
+        SID = data.id;
+        API = `/api/s/${encodeURIComponent(SID)}`;
+        history.replaceState(null, "", `/s/${encodeURIComponent(SID)}${location.hash}`);
+      } catch (err) {
+        push({ role: "note", tone: "err", text: `could not start a session: ${err.message || err}` });
+        input.disabled = true;
+        updateStatus();
+        return;
+      }
+    }
+    connect();
+  }
+
+  boot();
 
   document.addEventListener("dragover", (e) => {
     if (e.dataTransfer && Array.from(e.dataTransfer.items).some((i) => i.kind === "file")) e.preventDefault();

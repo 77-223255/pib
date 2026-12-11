@@ -34,23 +34,21 @@ await open();
 // ------------------------------------------------------------------ open
 
 async function open() {
+  const root = path.parse(process.cwd()).root;
+  const cwd = process.cwd() === root ? homedir() : process.cwd();
   const record = readRecord();
   if (record && (await alive(record))) {
-    console.log(`pib: ${record.url}  (${record.cwd})`);
-    // A viewer on the phone is not a tab on this machine: only a local one
-    // means the browser is already showing it.
-    const h = await healthBody(record.port);
-    if (h && h.localViewers > 0) {
-      console.log("     already open in a browser tab here");
-      return;
-    }
-    openBrowser(record.url);
+    // Every run is a new session, like `pi` in a terminal; the server is just
+    // the shared pool. Minting before the tab opens means the URL is unique,
+    // so the browser cannot focus an older window instead of making a new one.
+    const id = await mint(record.port, cwd);
+    const url = id ? `${record.url}/s/${id}` : record.url;
+    console.log(`pib: ${url}  (${cwd})`);
+    openBrowser(url);
     return;
   }
   if (record) rmSync(RECORD, { force: true });
 
-  const root = path.parse(process.cwd()).root;
-  const cwd = process.cwd() === root ? homedir() : process.cwd();
   const taken = await healthBody(BASE_PORT);
   const port = await freePort(BASE_PORT);
   if (port !== BASE_PORT && taken) {
@@ -76,8 +74,11 @@ async function open() {
       const startedAt = new Date().toISOString();
       writeFileSync(RECORD + ".tmp", JSON.stringify({ pid: child.pid, port, url, cwd, startedAt }));
       renameSync(RECORD + ".tmp", RECORD);
-      console.log(`pib: ${url}  (${cwd})`);
-      openBrowser(url);
+      const id = await mint(port, cwd);
+      const page = id ? `${url}/s/${id}` : url;
+      if (!id) console.error("pib: could not create a session; opening the page anyway");
+      console.log(`pib: ${page}  (${cwd})`);
+      openBrowser(page);
       return;
     }
     if (child.exitCode !== null) break;
@@ -144,6 +145,22 @@ async function stop() {
 function readRecord() {
   try {
     return JSON.parse(readFileSync(RECORD, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+async function mint(port, cwd) {
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/api/sessions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ cwd }),
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!res.ok) return null;
+    const body = await res.json();
+    return body && body.ok && typeof body.id === "string" ? body.id : null;
   } catch {
     return null;
   }

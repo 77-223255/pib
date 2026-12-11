@@ -1,4 +1,4 @@
-// pib server: one pi RPC child, one browser page, nothing else.
+// pib server: one pi RPC child per open session, addressed by the page URL.
 import { execFileSync, spawn } from "node:child_process";
 import { gzipSync } from "node:zlib";
 import { createHash, randomUUID } from "node:crypto";
@@ -27,7 +27,6 @@ const SESSION_DIR = process.env.PI_CODING_AGENT_SESSION_DIR || path.join(homedir
 const LOG_FILE = path.join(process.env.XDG_CACHE_HOME || path.join(homedir(), ".cache"), "pib", "pib.log");
 const LOG_LIMIT = 1024 * 1024;
 const INSTANCE = randomUUID();
-let currentSessionId = null;
 
 const GLYPH_TERMINAL =
   "M17 665Q0 682 0.0 706.0Q0 730 17.0 747.0Q34 764 58.0 764.0Q82 764 99 747L445 400Q462 384 462.0 360.0Q462 336 445 319L99 -27Q82 -44 58.0 -44.0Q34 -44 17.0 -27.0Q0 -10 0.0 14.0Q0 38 17 54L322 360ZM462 71H981Q1006 70 1022.0 54.0Q1038 38 1038.0 14.0Q1038 -10 1022.0 -27.0Q1006 -44 981 -44H462Q438 -44 421.0 -27.0Q404 -10 404.0 14.0Q404 38 421.0 54.0Q438 70 462 71Z";
@@ -259,7 +258,7 @@ try {
       next.tool = toolColors(roles);
       if (JSON.stringify(next) !== JSON.stringify(theme)) {
         theme = next;
-        broadcast({ type: "theme", theme });
+        broadcastAll({ type: "theme", theme });
       }
     }, 120);
   });
@@ -275,14 +274,17 @@ try {
       if (next === mono) return;
       mono = next;
       theme = { ...theme, mono };
-      broadcast({ type: "theme", theme });
+      broadcastAll({ type: "theme", theme });
     }, 200);
   });
 } catch {}
 
-// ---------------------------------------------------------------- SSE
-
-const clients = new Set();
+// ---------------------------------------------------------------- sessions
+//
+// One pi process is one session, exactly as it is in a terminal. pib keeps a
+// pool of them, keyed by the session id in the page URL, and every viewer of a
+// session talks to the same child. The pool is disposable: the session file is
+// the truth, so a URL brings the runtime back after an idle close or a restart.
 
 const HISTORY_BUDGET = 1500 * 1000;
 // A phone that fell asleep with the socket half open stops reading while TCP
@@ -290,71 +292,153 @@ const HISTORY_BUDGET = 1500 * 1000;
 // stream that stopped draining can trip it.
 const MAX_BACKLOG = 12 * 1024 * 1024;
 
-function dropClient(client, why) {
+const runtimes = new Map();
+const opening = new Map();
+const exiting = new Map();
+const children = new Set();
+// pi's assertValidSessionId: ids are mostly uuidv7, but --session-id and the
+// SDK accept custom ones, and the UI must be able to open what /resume lists.
+const SESSION_ID = /^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/;
+const SESSION_METHODS = {
+  "/events": "GET",
+  "/send": "POST",
+  "/stop": "POST",
+  "/command": "POST",
+  "/models": "GET",
+  "/thinking": "GET",
+  "/commands": "GET",
+};
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function broadcast(rt, payload) {
+  // Records from onRecord already carry a seq; locally generated payloads get
+  // theirs here, so every broadcast can be ordered against the replay journal.
+  if (payload.seq == null) payload.seq = ++rt.eventSeq;
+  for (const c of rt.clients) {
+    if (c.booting) c.queue.push(payload);
+    else c.send(payload);
+  }
+}
+
+function broadcastAll(payload) {
+  for (const rt of runtimes.values()) broadcast(rt, { ...payload });
+}
+
+function dropClient(rt, client, why) {
   if (client.closed) return;
   client.closed = true;
-  clients.delete(client);
+  rt.clients.delete(client);
   console.error(`pib: viewer dropped (${why}), ${client.res.writableLength} buffered`);
   try {
     client.res.destroy();
   } catch {}
 }
 
-let eventSeq = 0;
-
-function broadcast(payload) {
-  // Records from onRecord already carry a seq; locally generated payloads get
-  // theirs here, so every broadcast can be ordered against the replay journal.
-  if (payload.seq == null) payload.seq = ++eventSeq;
-  for (const c of clients) {
-    if (c.booting) c.queue.push(payload);
-    else c.send(payload);
-  }
-}
-
 // ---------------------------------------------------------------- pi RPC
 
-let streaming = false;
-let piDead = false;
-let lastQueue = { steering: [], followUp: [] };
+const PI_ARGS = ["--mode", "rpc"];
+if (process.env.PIB_MODEL) PI_ARGS.push("--model", process.env.PIB_MODEL);
+if (process.env.PIB_PROVIDER) PI_ARGS.push("--provider", process.env.PIB_PROVIDER);
 
-const piArgs = ["--mode", "rpc"];
-if (process.env.PIB_MODEL) piArgs.push("--model", process.env.PIB_MODEL);
-if (process.env.PIB_PROVIDER) piArgs.push("--provider", process.env.PIB_PROVIDER);
+function makeRuntime({ id = null, file = null, cwd = CWD } = {}) {
+  const rt = {
+    id,
+    file,
+    cwd,
+    pi: null,
+    pending: new Map(),
+    seq: 0,
+    clients: new Set(),
+    eventSeq: 0,
+    streaming: false,
+    dead: false,
+    lastQueue: { steering: [], followUp: [] },
+    replay: [],
+    stdoutBuf: "",
+    lastUsed: Date.now(),
+    disposed: false,
+  };
+  startRuntime(rt);
+  return rt;
+}
 
-const pi = spawn(PI, piArgs, {
-  cwd: CWD,
-  env: process.env,
-  stdio: ["pipe", "pipe", "pipe"],
-});
+function dropRuntime(rt) {
+  // A dead child leaves the pool; the next page load attaches a fresh one to
+  // the same session file instead of talking to a corpse.
+  if (rt.id && runtimes.get(rt.id) === rt) runtimes.delete(rt.id);
+}
 
-// A dead pi turns later writes into async EPIPE errors; without these
-// listeners node would treat them as uncaught exceptions.
-pi.stdin.on("error", () => {});
-pi.stdout.on("error", () => {});
-pi.stderr.on("error", () => {});
+function startRuntime(rt) {
+  const args = PI_ARGS.slice();
+  // A file is a session that has run. A minted session has no file until its
+  // first message; it has no id to pass yet either.
+  if (rt.file) args.push("--session", rt.file);
 
-pi.on("error", (err) => {
-  piDead = true;
-  streaming = false;
-  const reason = String(err.message || err);
-  for (const [, p] of pending) p.reject(new Error(reason));
-  pending = new Map();
-  for (const c of clients) c.send({ type: "dead", code: null, error: reason });
-});
+  const pi = spawn(PI, args, { cwd: rt.cwd, env: process.env, stdio: ["pipe", "pipe", "pipe"] });
+  rt.pi = pi;
+  children.add(pi);
+  pi.on("close", () => children.delete(pi));
 
-let pending = new Map();
-let seq = 0;
+  // A dead pi turns later writes into async EPIPE errors; without these
+  // listeners node would treat them as uncaught exceptions.
+  pi.stdin.on("error", () => {});
+  pi.stdout.on("error", () => {});
+  pi.stderr.on("error", () => {});
 
-function rpc(command, timeoutMs = 30000) {
+  pi.on("error", (err) => {
+    rt.dead = true;
+    rt.streaming = false;
+    const reason = String(err.message || err);
+    for (const [, p] of rt.pending) p.reject(new Error(reason));
+    rt.pending = new Map();
+    for (const c of rt.clients) c.send({ type: "dead", code: null, error: reason });
+    // Node emits error + close (not exit) when spawn itself fails; either way
+    // the id must leave the pool so a reload can attach a fresh child.
+    dropRuntime(rt);
+  });
+
+  // Strict JSONL framing on LF only (see pi docs: readline splits on U+2028).
+  pi.stdout.setEncoding("utf8");
+  pi.stdout.on("data", (chunk) => {
+    rt.stdoutBuf += chunk;
+    let i;
+    while ((i = rt.stdoutBuf.indexOf("\n")) >= 0) {
+      const line = rt.stdoutBuf.slice(0, i).replace(/\r$/, "");
+      rt.stdoutBuf = rt.stdoutBuf.slice(i + 1);
+      if (!line.trim()) continue;
+      let rec;
+      try {
+        rec = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      onRecord(rt, rec);
+    }
+  });
+
+  pi.stderr.setEncoding("utf8");
+  pi.stderr.on("data", (d) => process.stderr.write(d));
+
+  pi.on("exit", (code) => {
+    rt.dead = true;
+    rt.streaming = false;
+    for (const [, p] of rt.pending) p.reject(new Error("pi process exited"));
+    rt.pending = new Map();
+    for (const c of rt.clients) c.send({ type: "dead", code });
+    dropRuntime(rt);
+  });
+}
+
+function rpc(rt, command, timeoutMs = 30000) {
   return new Promise((resolve, reject) => {
-    if (piDead) return reject(new Error("pi process is not running"));
-    const id = `pib-${++seq}`;
+    if (rt.dead) return reject(new Error("pi process is not running"));
+    const id = `pib-${++rt.seq}`;
     const timer = setTimeout(() => {
-      pending.delete(id);
+      rt.pending.delete(id);
       reject(new Error(`timeout: ${command.type}`));
     }, timeoutMs);
-    pending.set(id, {
+    rt.pending.set(id, {
       resolve: (v) => {
         clearTimeout(timer);
         resolve(v);
@@ -365,22 +449,22 @@ function rpc(command, timeoutMs = 30000) {
       },
     });
     try {
-      pi.stdin.write(JSON.stringify({ ...command, id }) + "\n");
+      rt.pi.stdin.write(JSON.stringify({ ...command, id }) + "\n");
     } catch (e) {
-      pending.delete(id);
+      rt.pending.delete(id);
       clearTimeout(timer);
       reject(e);
     }
   });
 }
 
-function onRecord(rec) {
-  if (rec.type === "response" && rec.id && pending.has(rec.id)) {
+function onRecord(rt, rec) {
+  if (rec.type === "response" && rec.id && rt.pending.has(rec.id)) {
     // Everything before this answer is what the answer reflects; records that
     // share its stdout chunk but come after it are not in it.
-    rec.atSeq = eventSeq;
-    const p = pending.get(rec.id);
-    pending.delete(rec.id);
+    rec.atSeq = rt.eventSeq;
+    const p = rt.pending.get(rec.id);
+    rt.pending.delete(rec.id);
     p.resolve(rec);
     return;
   }
@@ -389,9 +473,9 @@ function onRecord(rec) {
     // and surface notifications as transcript lines.
     if (["select", "confirm", "input", "editor"].includes(rec.method)) {
       try {
-        pi.stdin.write(JSON.stringify({ type: "extension_ui_response", id: rec.id, cancelled: true }) + "\n");
+        rt.pi.stdin.write(JSON.stringify({ type: "extension_ui_response", id: rec.id, cancelled: true }) + "\n");
       } catch {}
-      broadcast({
+      broadcast(rt, {
         type: "ui_note",
         tone: "err",
         text: `${rec.title || rec.method}: needs an interactive dialog, cancelled`,
@@ -399,39 +483,41 @@ function onRecord(rec) {
       return;
     }
     if (rec.method === "notify" && rec.message) {
-      broadcast({ type: "ui_note", tone: rec.notifyType === "error" ? "err" : "", text: rec.message });
+      broadcast(rt, { type: "ui_note", tone: rec.notifyType === "error" ? "err" : "", text: rec.message });
       return;
     }
     return;
   }
-  if (rec.type === "agent_start") streaming = true;
-  if (rec.type === "agent_settled") streaming = false;
-  if (rec.type === "queue_update") lastQueue = { steering: rec.steering || [], followUp: rec.followUp || [] };
-  rec.seq = ++eventSeq;
-  trackReplay(rec);
-  broadcast(rec);
+  if (rec.type === "agent_start") rt.streaming = true;
+  if (rec.type === "agent_settled") {
+    rt.streaming = false;
+    // The idle clock starts when the run ends, not when its last viewer left.
+    rt.lastUsed = Date.now();
+  }
+  if (rec.type === "queue_update") rt.lastQueue = { steering: rec.steering || [], followUp: rec.followUp || [] };
+  rec.seq = ++rt.eventSeq;
+  trackReplay(rt, rec);
+  broadcast(rt, rec);
 }
 
 // Events after the last persisted message, replayed to a page that reconnects
 // mid-run: the assistant message currently streaming, or the running tool.
 // Deltas are merged so a long stream stays small.
-let replay = [];
-
-function trackReplay(rec) {
+function trackReplay(rt, rec) {
   const t = rec.type;
   // A turn can be replayed as: the answer being written, plus the latest state
   // of every tool it started — tools run in parallel, so one slot is not enough.
   if (t === "agent_start" || t === "agent_settled") {
-    replay = [];
+    rt.replay = [];
     return;
   }
   const dropAnswer = () => {
-    replay = replay.filter((e) => e.type !== "message_start" && e.type !== "message_update");
+    rt.replay = rt.replay.filter((e) => e.type !== "message_start" && e.type !== "message_update");
   };
   if (t === "message_start") {
     if (rec.message?.role === "assistant") {
       dropAnswer();
-      replay.push(rec);
+      rt.replay.push(rec);
     }
     return;
   }
@@ -440,27 +526,27 @@ function trackReplay(rec) {
     return;
   }
   if (t === "tool_execution_start") {
-    replay = replay.filter((e) => !(e.type === "tool_execution_start" && e.toolCallId === rec.toolCallId));
-    replay.push(rec);
+    rt.replay = rt.replay.filter((e) => !(e.type === "tool_execution_start" && e.toolCallId === rec.toolCallId));
+    rt.replay.push(rec);
     return;
   }
   if (t === "tool_execution_update") {
-    const i = replay.findIndex((e) => e.type === "tool_execution_update" && e.toolCallId === rec.toolCallId);
-    if (i >= 0) replay[i] = rec;
-    else replay.push(rec);
+    const i = rt.replay.findIndex((e) => e.type === "tool_execution_update" && e.toolCallId === rec.toolCallId);
+    if (i >= 0) rt.replay[i] = rec;
+    else rt.replay.push(rec);
     return;
   }
   if (t === "tool_execution_end") {
     // The end carries the result, so the start and the partials are noise now.
-    replay = replay.filter((e) => !(e.toolCallId === rec.toolCallId && e.type !== "tool_execution_end"));
-    replay.push(rec);
+    rt.replay = rt.replay.filter((e) => !(e.toolCallId === rec.toolCallId && e.type !== "tool_execution_end"));
+    rt.replay.push(rec);
     return;
   }
   if (t === "message_update") {
     const e = rec.assistantMessageEvent;
     if (e && (e.type === "text_delta" || e.type === "thinking_delta")) {
       const key = `${e.type}:${e.contentIndex}`;
-      const i = replay.findLastIndex(
+      const i = rt.replay.findLastIndex(
         (x) =>
           x.type === "message_update" &&
           x.assistantMessageEvent &&
@@ -469,8 +555,8 @@ function trackReplay(rec) {
       if (i >= 0) {
         // A new record: the old one may already sit in a client's queue, and
         // growing it there would send the same text twice on reconnect.
-        const prev = replay[i];
-        replay[i] = {
+        const prev = rt.replay[i];
+        rt.replay[i] = {
           ...rec,
           usage: rec.usage || prev.usage,
           assistantMessageEvent: { ...e, delta: (prev.assistantMessageEvent.delta || "") + (e.delta || "") },
@@ -478,42 +564,138 @@ function trackReplay(rec) {
         return;
       }
     }
-    replay.push(rec);
+    rt.replay.push(rec);
   }
 }
 
-// Strict JSONL framing on LF only (see pi docs: readline splits on U+2028).
-let stdoutBuf = "";
-pi.stdout.setEncoding("utf8");
-pi.stdout.on("data", (chunk) => {
-  stdoutBuf += chunk;
-  let i;
-  while ((i = stdoutBuf.indexOf("\n")) >= 0) {
-    const line = stdoutBuf.slice(0, i).replace(/\r$/, "");
-    stdoutBuf = stdoutBuf.slice(i + 1);
-    if (!line.trim()) continue;
-    let rec;
+// ---------------------------------------------------------------- pool
+
+// The default layout puts sessions in one directory per working directory; a
+// custom PI_CODING_AGENT_SESSION_DIR writes them flat. Support both.
+async function sessionFiles() {
+  const out = [];
+  let entries;
+  try {
+    entries = await readdir(SESSION_DIR, { withFileTypes: true });
+  } catch {
+    return out;
+  }
+  for (const entry of entries) {
+    if (entry.isFile() && entry.name.endsWith(".jsonl")) {
+      out.push(path.join(SESSION_DIR, entry.name));
+      continue;
+    }
+    if (!entry.isDirectory()) continue;
+    const dir = path.join(SESSION_DIR, entry.name);
+    let files;
     try {
-      rec = JSON.parse(line);
+      files = await readdir(dir);
     } catch {
       continue;
     }
-    onRecord(rec);
+    for (const name of files) if (name.endsWith(".jsonl")) out.push(path.join(dir, name));
   }
-});
+  return out;
+}
 
-pi.stderr.setEncoding("utf8");
-pi.stderr.on("data", (d) => process.stderr.write(d));
+async function findSessionFile(id) {
+  for (const file of await sessionFiles()) {
+    if (!path.basename(file).endsWith(`_${id}.jsonl`)) continue;
+    // The filename suffix is not unique for custom ids (`x_abc` vs `abc`).
+    try {
+      const head = await readSessionHead(file);
+      if (head && head.header.id === id) return file;
+    } catch {}
+  }
+  return null;
+}
 
-pi.on("exit", (code) => {
-  piDead = true;
-  streaming = false;
-  for (const [, p] of pending) p.reject(new Error("pi process exited"));
-  pending = new Map();
-  broadcast({ type: "dead", code });
-});
+// A new tab asks for a new session; pi allocates the id, exactly as it does
+// when it starts in a terminal. The file appears with the first message.
+async function mintRuntime(cwd) {
+  const rt = makeRuntime({ cwd });
+  let state;
+  try {
+    state = await rpc(rt, { type: "get_state" }, 20000);
+  } catch (e) {
+    disposeRuntime(rt);
+    throw e;
+  }
+  const data = state.success ? state.data : null;
+  if (!data?.sessionId) {
+    disposeRuntime(rt);
+    throw new Error(state.error || "pi did not start");
+  }
+  rt.id = data.sessionId;
+  if (data.sessionFile) rt.file = data.sessionFile;
+  runtimes.set(rt.id, rt);
+  return rt;
+}
 
-// ---------------------------------------------------------------- sessions
+async function getRuntime(id) {
+  // A reaped runtime keeps its child alive for a moment; wait for it to go
+  // before starting a second writer on the same session file.
+  if (exiting.has(id)) await exiting.get(id);
+  if (runtimes.has(id)) return runtimes.get(id);
+  if (opening.has(id)) return opening.get(id);
+  const pendingOpen = (async () => {
+    const file = await findSessionFile(id);
+    // An empty session leaves nothing on disk. If the server that minted it is
+    // gone, there is nothing to reattach to; the page starts a new session.
+    if (!file) return null;
+    let head = null;
+    try {
+      head = await readSessionHead(file);
+    } catch {}
+    const dir = head && head.header.cwd ? head.header.cwd : CWD;
+    const rt = makeRuntime({ id, file, cwd: dir });
+    runtimes.set(id, rt);
+    // A spawn error can land before this line; do not keep a corpse.
+    if (rt.dead) runtimes.delete(id);
+    return rt;
+  })();
+  opening.set(id, pendingOpen);
+  try {
+    return await pendingOpen;
+  } finally {
+    opening.delete(id);
+  }
+}
+
+function exitOf(rt) {
+  if (!rt.pi || rt.pi.exitCode !== null || rt.pi.signalCode !== null) return Promise.resolve();
+  return new Promise((resolve) => {
+    rt.pi.once("exit", resolve);
+    setTimeout(resolve, 3000).unref();
+  });
+}
+
+function disposeRuntime(rt) {
+  if (rt.disposed) return;
+  rt.disposed = true;
+  rt.dead = true;
+  if (rt.id && !exiting.has(rt.id)) {
+    exiting.set(rt.id, exitOf(rt).finally(() => exiting.delete(rt.id)));
+  }
+  for (const c of rt.clients) {
+    c.closed = true;
+    try {
+      c.res.end();
+    } catch {}
+  }
+  rt.clients.clear();
+  try {
+    rt.pi.stdin.end();
+  } catch {}
+  const force = setTimeout(() => {
+    try {
+      rt.pi.kill("SIGKILL");
+    } catch {}
+  }, 2500);
+  force.unref();
+}
+
+// ---------------------------------------------------------------- sessions on disk
 
 function sessionText(content) {
   if (typeof content === "string") return content;
@@ -564,50 +746,22 @@ function fmtCount(n) {
   return String(Math.round(n));
 }
 
-async function stateForClient() {
-  const st = await rpc({ type: "get_state" });
-  if (!st.success || !st.data) return null;
-  return {
-    model: st.data.model || null,
-    thinkingLevel: st.data.thinkingLevel || null,
-  };
-}
-
 async function listSessions() {
   const out = [];
-  let groups = [];
-  try {
-    groups = await readdir(SESSION_DIR, { withFileTypes: true });
-  } catch {
-    return out;
-  }
-  for (const group of groups) {
-    if (!group.isDirectory()) continue;
-    const dir = path.join(SESSION_DIR, group.name);
-    let files = [];
+  for (const file of await sessionFiles()) {
     try {
-      files = await readdir(dir);
-    } catch {
-      continue;
-    }
-    for (const name of files) {
-      if (!name.endsWith(".jsonl")) continue;
-      const file = path.join(dir, name);
-      try {
-        const st = await stat(file);
-        const head = await readSessionHead(file);
-        if (!head) continue;
-        const title = head.title.replace(/\s+/g, " ").trim();
-        out.push({
-          id: head.header.id,
-          path: file,
-          cwd: head.header.cwd || "",
-          modified: st.mtimeMs,
-          title: title ? (title.length > 120 ? title.slice(0, 120) + "…" : title) : "(empty)",
-          current: head.header.id === currentSessionId,
-        });
-      } catch {}
-    }
+      const st = await stat(file);
+      const head = await readSessionHead(file);
+      if (!head) continue;
+      const title = head.title.replace(/\s+/g, " ").trim();
+      out.push({
+        id: head.header.id,
+        path: file,
+        cwd: head.header.cwd || "",
+        modified: st.mtimeMs,
+        title: title ? (title.length > 120 ? title.slice(0, 120) + "…" : title) : "(empty)",
+      });
+    } catch {}
   }
   out.sort((a, b) => b.modified - a.modified);
   return out.slice(0, 200);
@@ -618,72 +772,33 @@ function isSessionPath(file) {
   return resolved.startsWith(SESSION_DIR + path.sep) && resolved.endsWith(".jsonl");
 }
 
-// Switching, creating, cloning and deleting all move the same state; running
-// them concurrently lets two devices interleave a check and a change.
-let sessionMutation = Promise.resolve();
-
-function withSessionLock(fn) {
-  const run = sessionMutation.then(fn, fn);
-  sessionMutation = run.then(
-    () => {},
-    () => {},
-  );
-  return run;
-}
-
-async function syncSessionId() {
-  try {
-    const state = await rpc({ type: "get_state" });
-    if (state.success && state.data?.sessionId) {
-      currentSessionId = state.data.sessionId;
-      // Another device changed the session: say so, so its page can follow
-      // instead of appending a new session's turns to the old transcript.
-      broadcast({ type: "state", sessionId: currentSessionId });
-    }
-  } catch {}
-}
-
 async function handleSessions(req, res) {
   try {
-    return json(res, 200, { ok: true, sessions: await listSessions(), currentSessionId });
+    return json(res, 200, { ok: true, sessions: await listSessions() });
   } catch (e) {
     return json(res, 500, { ok: false, error: String(e.message || e) });
   }
 }
 
-async function handleSwitchSessions(req, res) {
+async function handleMint(req, res) {
   const body = await readJson(req, res);
   if (!body) return;
-  return withSessionLock(async () => {
-    const file = String(body.path || "");
-    if (!isSessionPath(file)) return json(res, 400, { ok: false, error: "invalid session path" });
-    if (streaming) return json(res, 409, { ok: false, error: "a run is in progress" });
+  let cwd = CWD;
+  if (typeof body.cwd === "string" && body.cwd.trim()) {
+    cwd = path.resolve(body.cwd.trim());
     try {
-      await stat(file);
-      const result = await rpc({ type: "switch_session", sessionPath: file });
-      if (!result.success) return json(res, 400, { ok: false, error: result.error || "switch failed" });
-      if (result.data?.cancelled) return json(res, 409, { ok: false, error: "switch was cancelled" });
-      await syncSessionId();
-      return json(res, 200, { ok: true });
-    } catch (e) {
-      return json(res, 500, { ok: false, error: String(e.message || e) });
+      const st = await stat(cwd);
+      if (!st.isDirectory()) throw new Error();
+    } catch {
+      return json(res, 400, { ok: false, error: "not a directory" });
     }
-  });
-}
-
-async function handleNewSession(req, res) {
-  return withSessionLock(async () => {
-    if (streaming) return json(res, 409, { ok: false, error: "a run is in progress" });
-    try {
-      const result = await rpc({ type: "new_session" });
-      if (!result.success) return json(res, 400, { ok: false, error: result.error || "new session failed" });
-      if (result.data?.cancelled) return json(res, 409, { ok: false, error: "new session was cancelled" });
-      await syncSessionId();
-      return json(res, 200, { ok: true });
-    } catch (e) {
-      return json(res, 500, { ok: false, error: String(e.message || e) });
-    }
-  });
+  }
+  try {
+    const rt = await mintRuntime(cwd);
+    return json(res, 200, { ok: true, id: rt.id });
+  } catch (e) {
+    return json(res, 500, { ok: false, error: String(e.message || e) });
+  }
 }
 
 async function handleDeleteSession(req, res) {
@@ -691,34 +806,41 @@ async function handleDeleteSession(req, res) {
   if (!body) return;
   const file = String(body.path || "");
   if (!isSessionPath(file)) return json(res, 400, { ok: false, error: "invalid session path" });
-  return withSessionLock(async () => {
-    try {
-      const head = await readSessionHead(file);
-      if (!head) return json(res, 400, { ok: false, error: "not a session file" });
-      // The cached id can be stale or null (before the first page connects),
-      // and deleting the file pi is writing loses the history silently.
-      let current = null;
-      try {
-        const state = await rpc({ type: "get_state" });
-        if (state.success && state.data?.sessionFile) current = path.resolve(state.data.sessionFile);
-      } catch {}
-      const isCurrent = current ? path.resolve(file) === current : head.header.id === currentSessionId;
-      if (isCurrent) return json(res, 409, { ok: false, error: "cannot delete the current session" });
-      await unlink(file);
-      return json(res, 200, { ok: true, deleted: file });
-    } catch (e) {
-      return json(res, 500, { ok: false, error: String(e.message || e) });
+  try {
+    const head = await readSessionHead(file);
+    if (!head) return json(res, 400, { ok: false, error: "not a session file" });
+    for (const rt of runtimes.values()) {
+      if ((rt.file && path.resolve(rt.file) === path.resolve(file)) || rt.id === head.header.id) {
+        return json(res, 409, { ok: false, error: "cannot delete an open session" });
+      }
     }
-  });
+    if (opening.has(head.header.id)) {
+      return json(res, 409, { ok: false, error: "cannot delete an open session" });
+    }
+    await unlink(file);
+    return json(res, 200, { ok: true, deleted: file });
+  } catch (e) {
+    return json(res, 500, { ok: false, error: String(e.message || e) });
+  }
+}
+
+async function stateForClient(rt) {
+  const st = await rpc(rt, { type: "get_state" });
+  if (!st.success || !st.data) return null;
+  return {
+    model: st.data.model || null,
+    thinkingLevel: st.data.thinkingLevel || null,
+  };
 }
 
 // ---------------------------------------------------------------- local commands
 
-const LOCAL_COMMANDS = new Set(["compact", "name", "thinking", "model", "session", "clone", "export"]);
+const LOCAL_COMMANDS = new Set(["compact", "name", "thinking", "model", "session", "export"]);
 
-async function handleCommand(req, res) {
+async function handleCommand(rt, req, res) {
   const body = await readJson(req, res);
   if (!body) return;
+  rt.lastUsed = Date.now();
   const text = String(body.text || "").trim();
   const match = /^\/([a-z]+)(?:\s+([\s\S]*))?$/.exec(text);
   if (!match) return json(res, 400, { ok: false, error: "not a command" });
@@ -728,43 +850,43 @@ async function handleCommand(req, res) {
 
   try {
     if (name === "compact") {
-      const result = await rpc(rest ? { type: "compact", customInstructions: rest } : { type: "compact" }, 600000);
+      const result = await rpc(rt, rest ? { type: "compact", customInstructions: rest } : { type: "compact" }, 600000);
       if (!result.success) throw new Error(result.error || "compact failed");
       const d = result.data || {};
       const range =
         d.tokensBefore != null && d.estimatedTokensAfter != null
           ? `: ${fmtCount(d.tokensBefore)} → ~${fmtCount(d.estimatedTokensAfter)} tokens`
           : "";
-      return json(res, 200, { ok: true, note: `compacted${range}`, state: await stateForClient() });
+      return json(res, 200, { ok: true, note: `compacted${range}`, state: await stateForClient(rt) });
     }
 
     if (name === "name") {
       if (rest) {
-        const r = await rpc({ type: "set_session_name", name: rest });
+        const r = await rpc(rt, { type: "set_session_name", name: rest });
         if (!r.success) throw new Error(r.error || "rename failed");
         return json(res, 200, { ok: true, note: `session name: ${rest}` });
       }
-      const st = await rpc({ type: "get_state" });
+      const st = await rpc(rt, { type: "get_state" });
       const current = st.success && st.data?.sessionName;
       return json(res, 200, { ok: true, note: current ? `session name: ${current}` : "session has no name" });
     }
 
     if (name === "thinking") {
-      const available = await rpc({ type: "get_available_thinking_levels" });
+      const available = await rpc(rt, { type: "get_available_thinking_levels" });
       const levels = (available.success && available.data?.levels) || [];
-      const st = await rpc({ type: "get_state" });
+      const st = await rpc(rt, { type: "get_state" });
       const current = st.success ? st.data?.thinkingLevel : null;
       if (!rest) {
         return json(res, 200, { ok: true, note: `thinking: ${current || "?"} · levels: ${levels.join(" ")}` });
       }
       if (!levels.includes(rest)) throw new Error(`unknown level: ${rest} (${levels.join(", ")})`);
-      const r = await rpc({ type: "set_thinking_level", level: rest });
+      const r = await rpc(rt, { type: "set_thinking_level", level: rest });
       if (!r.success) throw new Error(r.error || "failed");
-      return json(res, 200, { ok: true, note: `thinking: ${rest}`, state: await stateForClient() });
+      return json(res, 200, { ok: true, note: `thinking: ${rest}`, state: await stateForClient(rt) });
     }
 
     if (name === "model") {
-      const st = await rpc({ type: "get_state" });
+      const st = await rpc(rt, { type: "get_state" });
       const current = st.success ? st.data?.model : null;
       if (!rest) {
         return json(res, 200, { ok: true, note: current ? `model: ${current.provider}/${current.id}` : "no model selected" });
@@ -776,7 +898,7 @@ async function handleCommand(req, res) {
         provider = rest.slice(0, slash);
         modelId = rest.slice(slash + 1);
       } else {
-        const available = await rpc({ type: "get_available_models" });
+        const available = await rpc(rt, { type: "get_available_models" });
         const models = (available.success && available.data?.models) || [];
         const hit =
           models.find((m) => m.id === rest) ||
@@ -786,13 +908,13 @@ async function handleCommand(req, res) {
         provider = hit.provider;
         modelId = hit.id;
       }
-      const r = await rpc({ type: "set_model", provider, modelId });
+      const r = await rpc(rt, { type: "set_model", provider, modelId });
       if (!r.success) throw new Error(r.error || "failed");
-      return json(res, 200, { ok: true, note: `model: ${provider}/${modelId}`, state: await stateForClient() });
+      return json(res, 200, { ok: true, note: `model: ${provider}/${modelId}`, state: await stateForClient(rt) });
     }
 
     if (name === "session") {
-      const r = await rpc({ type: "get_session_stats" });
+      const r = await rpc(rt, { type: "get_session_stats" });
       if (!r.success) throw new Error(r.error || "failed");
       const d = r.data || {};
       const ctx = d.contextUsage;
@@ -805,32 +927,320 @@ async function handleCommand(req, res) {
     }
 
     if (name === "export") {
-      const result = await rpc(rest ? { type: "export_html", outputPath: rest } : { type: "export_html" }, 120000);
+      const result = await rpc(rt, rest ? { type: "export_html", outputPath: rest } : { type: "export_html" }, 120000);
       if (!result.success) throw new Error(result.error || "export failed");
       const path = result.data?.path || rest || "";
       return json(res, 200, { ok: true, note: path ? `exported: ${path}` : "session exported" });
     }
 
-    if (name === "clone") {
-      return withSessionLock(async () => {
-        if (streaming) return json(res, 409, { ok: false, error: "a run is in progress" });
-        try {
-          const r = await rpc({ type: "clone" });
-          if (!r.success) throw new Error(r.error || "failed");
-          if (r.data?.cancelled) throw new Error("clone was cancelled");
-          await syncSessionId();
-          return json(res, 200, { ok: true, note: "session cloned", reload: true });
-        } catch (e) {
-          return json(res, 400, { ok: false, error: String(e.message || e) });
-        }
-      });
-    }
   } catch (e) {
     return json(res, 400, { ok: false, error: String(e.message || e) });
   }
 }
 
-// ---------------------------------------------------------------- HTTP
+async function handleSend(rt, req, res) {
+  const body = await readJson(req, res);
+  if (!body) return;
+  rt.lastUsed = Date.now();
+  const message = typeof body.text === "string" ? body.text.trim() : "";
+  const images = (Array.isArray(body.images) ? body.images : [])
+    .filter((img) => img && typeof img.data === "string" && /^image\/[a-z0-9.+-]+$/i.test(img.mimeType || ""))
+    .map((img) => ({ type: "image", data: img.data, mimeType: img.mimeType }));
+  if (!message && images.length === 0) return json(res, 400, { ok: false, error: "empty message" });
+  const command = { type: "prompt", message };
+  if (images.length) command.images = images;
+  if (rt.streaming) command.streamingBehavior = "steer";
+  try {
+    const result = await rpc(rt, command);
+    if (!result.success) return json(res, 400, { ok: false, error: result.error || "prompt failed" });
+    return json(res, 200, {
+      ok: true,
+      disposition: result.data?.disposition,
+    });
+  } catch (e) {
+    return json(res, 500, { ok: false, error: String(e.message || e) });
+  }
+}
+
+async function handleStop(rt, req, res) {
+  // pi's interactive Esc behavior: pull queued messages out of the queue
+  // before aborting, so the client can put them back in the editor.
+  rt.lastUsed = Date.now();
+  let cleared = [];
+  try {
+    const q = await rpc(rt, { type: "clear_queue" }, 10000);
+    if (q.success && q.data) {
+      cleared = [...(q.data.steering || []), ...(q.data.followUp || [])];
+    }
+  } catch {}
+  try {
+    const result = await rpc(rt, { type: "abort" }, 10000);
+    return json(res, 200, { ok: true, aborted: result.success, cleared });
+  } catch (e) {
+    // The queue is already cleared: return the texts even if abort failed.
+    return json(res, 200, { ok: true, aborted: false, cleared, error: String(e.message || e) });
+  }
+}
+
+// ---------------------------------------------------------------- hello and viewer
+
+async function bootstrap(rt, client, known = {}) {
+  let events = [];
+  let epoch = rt.eventSeq;
+  try {
+    const state = await rpc(rt, { type: "get_state" });
+    const s = state.success ? state.data : {};
+    if (s.sessionFile) rt.file = s.sessionFile;
+    let sessionDir = rt.cwd;
+    if (s.sessionFile) {
+      try {
+        const head = await readSessionHead(s.sessionFile);
+        if (head && head.header.cwd) sessionDir = head.header.cwd;
+      } catch {}
+    }
+    rt.cwd = sessionDir;
+    const messages = await rpc(rt, { type: "get_messages" });
+    // Everything pi has said up to here is in the hello. Records after this
+    // point are not, and are flushed from the queue below; nothing may await
+    // between here and the hello.
+    epoch = messages.atSeq ?? rt.eventSeq;
+    if (client.closed) return;
+    const all = (messages.success && messages.data?.messages) || [];
+    // A session that has run all day is megabytes of history, and every page
+    // load pays for all of it. Keep the newest part that fits and say how much
+    // was left behind; the terminal still has everything.
+    const kept = [];
+    let bytes = 0;
+    for (let i = all.length - 1; i >= 0; i--) {
+      const size = JSON.stringify(all[i]).length + 2;
+      if (kept.length && bytes + size > HISTORY_BUDGET) break;
+      kept.push(all[i]);
+      bytes += size;
+    }
+    kept.reverse();
+    // A reconnect usually needs the last few messages, not the whole session.
+    // Only a page that says how much it already has gets the delta.
+    let append = false;
+    let out = kept;
+    let omitted = all.length - kept.length;
+    if (
+      Number.isInteger(known.since) &&
+      known.since >= 0 &&
+      known.since <= all.length &&
+      known.session &&
+      known.session === (s.sessionId || rt.id)
+    ) {
+      const delta = all.slice(known.since);
+      const size = delta.reduce((n, m) => n + JSON.stringify(m).length + 2, 0);
+      if (delta.length <= 400 && size <= HISTORY_BUDGET) {
+        append = true;
+        out = delta;
+        omitted = 0;
+      }
+    }
+    client.send({
+      type: "hello",
+      cwd: sessionDir,
+      home: homedir(),
+      instance: INSTANCE,
+      theme,
+      dead: rt.dead,
+      queue: rt.lastQueue,
+      append,
+      count: all.length,
+      state: {
+        model: s.model || null,
+        thinkingLevel: s.thinkingLevel || null,
+        isStreaming: rt.streaming,
+        sessionId: s.sessionId || rt.id,
+      },
+      messages: out,
+      omitted,
+    });
+    events = rt.replay.slice();
+    if (events.length) client.send({ type: "replay", events });
+  } catch (e) {
+    client.send({
+      type: "hello",
+      cwd: rt.cwd,
+      home: homedir(),
+      instance: INSTANCE,
+      theme,
+      dead: rt.dead,
+      error: String(e.message || e),
+      state: {},
+      messages: [],
+    });
+  }
+  client.booting = false;
+  // The replay journal already carries the latest delta of every text stream
+  // and tool it covers. Sending those queued copies as well would append the
+  // same words twice on reconnect.
+  const replayed = new Set(events.map((e) => e.seq));
+  const covered = new Map();
+  for (const e of events) {
+    const a = e.assistantMessageEvent;
+    if (e.type === "message_update" && a && /_delta$/.test(a.type || "")) {
+      const key = `${a.type}:${a.contentIndex}`;
+      covered.set(key, Math.max(covered.get(key) || 0, e.seq));
+    }
+    if (e.type === "tool_execution_update" && e.toolCallId) {
+      covered.set(`tool:${e.toolCallId}`, Math.max(covered.get(`tool:${e.toolCallId}`) || 0, e.seq));
+    }
+  }
+  for (const payload of client.queue.splice(0)) {
+    if (payload.seq <= epoch || replayed.has(payload.seq)) continue;
+    const a = payload.assistantMessageEvent;
+    const key =
+      payload.type === "message_update" && a && /_delta$/.test(a.type || "")
+        ? `${a.type}:${a.contentIndex}`
+        : payload.type === "tool_execution_update" && payload.toolCallId
+          ? `tool:${payload.toolCallId}`
+          : null;
+    if (key && (covered.get(key) || 0) >= payload.seq) continue;
+    client.send(payload);
+  }
+}
+
+function attach(rt, req, res, url) {
+  const sinceRaw = url.searchParams.get("since");
+  const since = sinceRaw == null ? null : Number(sinceRaw);
+  const session = String(url.searchParams.get("session") || "");
+  res.writeHead(200, {
+    "content-type": "text/event-stream",
+    "cache-control": "no-cache, no-transform",
+    connection: "keep-alive",
+    "x-accel-buffering": "no",
+  });
+  res.write("retry: 1000\n\n");
+  const client = {
+    res,
+    // A tab on this machine arrives with 127.0.0.1 as its Host; a phone comes
+    // through tailscale serve and carries the tailnet name.
+    local: /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(String(req.headers.host || "")),
+    booting: true,
+    closed: false,
+    queue: [],
+    send(payload) {
+      if (this.closed) return;
+      try {
+        res.write(`data: ${JSON.stringify(payload)}\n\n`);
+      } catch {
+        this.closed = true;
+        rt.clients.delete(this);
+        return;
+      }
+      if (res.writableLength > MAX_BACKLOG) dropClient(rt, this, "backlog");
+    },
+  };
+  rt.clients.add(client);
+  rt.lastUsed = Date.now();
+  req.on("close", () => {
+    client.closed = true;
+    rt.clients.delete(client);
+    rt.lastUsed = Date.now();
+    try {
+      res.end();
+    } catch {}
+  });
+  bootstrap(rt, client, { since, session }).catch(() => {});
+}
+
+// An empty session has no file to reattach to. Say so once, and let the page
+// start a new one; do not create an empty session just to answer the URL.
+function missingSession(res) {
+  res.writeHead(200, {
+    "content-type": "text/event-stream",
+    "cache-control": "no-cache, no-transform",
+    connection: "keep-alive",
+    "x-accel-buffering": "no",
+  });
+  res.write("retry: 1000\n\n");
+  res.write(
+    `data: ${JSON.stringify({
+      type: "hello",
+      cwd: "",
+      home: homedir(),
+      instance: INSTANCE,
+      theme,
+      dead: true,
+      missing: true,
+      error: "session not found",
+      state: {},
+      messages: [],
+    })}\n\n`,
+  );
+  res.end();
+}
+
+// ---------------------------------------------------------------- per-session routes
+
+async function handleSessionRoute(rt, req, res, url, sub) {
+  if (req.method === "GET" && sub === "/events") {
+    attach(rt, req, res, url);
+    return;
+  }
+
+  if (req.method === "POST" && sub === "/send") return handleSend(rt, req, res);
+  if (req.method === "POST" && sub === "/stop") return handleStop(rt, req, res);
+  if (req.method === "POST" && sub === "/command") return handleCommand(rt, req, res);
+
+  if (req.method === "GET" && sub === "/models") {
+    rt.lastUsed = Date.now();
+    try {
+      const [available, state] = [await rpc(rt, { type: "get_available_models" }), await rpc(rt, { type: "get_state" })];
+      const models = (available.success && available.data?.models) || [];
+      const current = state.success && state.data?.model ? `${state.data.model.provider}/${state.data.model.id}` : null;
+      return json(res, 200, {
+        ok: true,
+        current,
+        models: models.map((m) => ({
+          provider: m.provider,
+          id: m.id,
+          name: m.name || m.id,
+          contextWindow: m.contextWindow || 0,
+        })),
+      });
+    } catch (e) {
+      return json(res, 500, { ok: false, error: String(e.message || e) });
+    }
+  }
+
+  if (req.method === "GET" && sub === "/thinking") {
+    rt.lastUsed = Date.now();
+    try {
+      const [available, state] = [
+        await rpc(rt, { type: "get_available_thinking_levels" }),
+        await rpc(rt, { type: "get_state" }),
+      ];
+      return json(res, 200, {
+        ok: true,
+        current: (state.success && state.data?.thinkingLevel) || null,
+        levels: (available.success && available.data?.levels) || [],
+      });
+    } catch (e) {
+      return json(res, 500, { ok: false, error: String(e.message || e) });
+    }
+  }
+
+  if (req.method === "GET" && sub === "/commands") {
+    rt.lastUsed = Date.now();
+    try {
+      const result = await rpc(rt, { type: "get_commands" });
+      const commands = (result.success && result.data?.commands) || [];
+      return json(res, 200, {
+        ok: true,
+        commands: commands.map((c) => ({ name: c.name, description: c.description || "", source: c.source || "" })),
+      });
+    } catch (e) {
+      return json(res, 500, { ok: false, error: String(e.message || e) });
+    }
+  }
+
+  return json(res, 404, { ok: false, error: "not found" });
+}
+
+// ---------------------------------------------------------------- HTTP helpers
 
 function json(res, status, body) {
   const data = JSON.stringify(body);
@@ -1108,166 +1518,10 @@ function readBody(req) {
   });
 }
 
-async function handleSend(req, res) {
-  const body = await readJson(req, res);
-  if (!body) return;
-  const message = typeof body.text === "string" ? body.text.trim() : "";
-  const images = (Array.isArray(body.images) ? body.images : [])
-    .filter((img) => img && typeof img.data === "string" && /^image\/[a-z0-9.+-]+$/i.test(img.mimeType || ""))
-    .map((img) => ({ type: "image", data: img.data, mimeType: img.mimeType }));
-  if (!message && images.length === 0) return json(res, 400, { ok: false, error: "empty message" });
-
-  const command = { type: "prompt", message };
-  if (images.length) command.images = images;
-  if (streaming) command.streamingBehavior = "steer";
-  try {
-    const result = await rpc(command);
-    if (!result.success) return json(res, 400, { ok: false, error: result.error || "prompt failed" });
-    return json(res, 200, {
-      ok: true,
-      disposition: result.data?.disposition,
-    });
-  } catch (e) {
-    return json(res, 500, { ok: false, error: String(e.message || e) });
-  }
-}
-
-async function handleStop(req, res) {
-  // pi's interactive Esc behavior: pull queued messages out of the queue
-  // before aborting, so the client can put them back in the editor.
-  let cleared = [];
-  try {
-    const q = await rpc({ type: "clear_queue" }, 10000);
-    if (q.success && q.data) {
-      cleared = [...(q.data.steering || []), ...(q.data.followUp || [])];
-    }
-  } catch {}
-  try {
-    const result = await rpc({ type: "abort" }, 10000);
-    return json(res, 200, { ok: true, aborted: result.success, cleared });
-  } catch (e) {
-    // The queue is already cleared: return the texts even if abort failed.
-    return json(res, 200, { ok: true, aborted: false, cleared, error: String(e.message || e) });
-  }
-}
-
-async function bootstrap(client, known = {}) {
-  let events = [];
-  let epoch = eventSeq;
-  try {
-    const state = await rpc({ type: "get_state" });
-    const s = state.success ? state.data : {};
-    if (s.sessionId) currentSessionId = s.sessionId;
-    let sessionDir = CWD;
-    if (s.sessionFile) {
-      try {
-        const head = await readSessionHead(s.sessionFile);
-        if (head && head.header.cwd) sessionDir = head.header.cwd;
-      } catch {}
-    }
-    const messages = await rpc({ type: "get_messages" });
-    // Everything pi has said up to here is in the hello. Records after this
-    // point are not, and are flushed from the queue below; nothing may await
-    // between here and the hello.
-    epoch = messages.atSeq ?? eventSeq;
-    if (client.closed) return;
-    const all = (messages.success && messages.data?.messages) || [];
-    // A session that has run all day is megabytes of history, and every page
-    // load pays for all of it. Keep the newest part that fits and say how much
-    // was left behind; the terminal still has everything.
-    const kept = [];
-    let bytes = 0;
-    for (let i = all.length - 1; i >= 0; i--) {
-      const size = JSON.stringify(all[i]).length + 2;
-      if (kept.length && bytes + size > HISTORY_BUDGET) break;
-      kept.push(all[i]);
-      bytes += size;
-    }
-    kept.reverse();
-    // A reconnect usually needs the last few messages, not the whole session.
-    // Only a page that says how much it already has gets the delta.
-    let append = false;
-    let out = kept;
-    let omitted = all.length - kept.length;
-    if (
-      Number.isInteger(known.since) &&
-      known.since >= 0 &&
-      known.since <= all.length &&
-      known.session &&
-      known.session === (s.sessionId || "")
-    ) {
-      const delta = all.slice(known.since);
-      const size = delta.reduce((n, m) => n + JSON.stringify(m).length + 2, 0);
-      if (delta.length <= 400 && size <= HISTORY_BUDGET) {
-        append = true;
-        out = delta;
-        omitted = 0;
-      }
-    }
-    client.send({
-      type: "hello",
-      cwd: sessionDir,
-      home: homedir(),
-      instance: INSTANCE,
-      theme,
-      dead: piDead,
-      queue: lastQueue,
-      append,
-      count: all.length,
-      state: {
-        model: s.model || null,
-        thinkingLevel: s.thinkingLevel || null,
-        isStreaming: streaming,
-        sessionId: s.sessionId || null,
-      },
-      messages: out,
-      omitted,
-    });
-    events = replay.slice();
-    if (events.length) client.send({ type: "replay", events });
-  } catch (e) {
-    client.send({
-      type: "hello",
-      cwd: CWD,
-      home: homedir(),
-      instance: INSTANCE,
-      theme,
-      error: String(e.message || e),
-      state: {},
-      messages: [],
-    });
-  }
-  client.booting = false;
-  // The replay journal already carries the latest delta of every text stream
-  // and tool it covers. Sending those queued copies as well would append the
-  // same words twice on reconnect.
-  const replayed = new Set(events.map((e) => e.seq));
-  const covered = new Map();
-  for (const e of events) {
-    const a = e.assistantMessageEvent;
-    if (e.type === "message_update" && a && /_delta$/.test(a.type || "")) {
-      const key = `${a.type}:${a.contentIndex}`;
-      covered.set(key, Math.max(covered.get(key) || 0, e.seq));
-    }
-    if (e.type === "tool_execution_update" && e.toolCallId) {
-      covered.set(`tool:${e.toolCallId}`, Math.max(covered.get(`tool:${e.toolCallId}`) || 0, e.seq));
-    }
-  }
-  for (const payload of client.queue.splice(0)) {
-    if (payload.seq <= epoch || replayed.has(payload.seq)) continue;
-    const a = payload.assistantMessageEvent;
-    const key =
-      payload.type === "message_update" && a && /_delta$/.test(a.type || "")
-        ? `${a.type}:${a.contentIndex}`
-        : payload.type === "tool_execution_update" && payload.toolCallId
-          ? `tool:${payload.toolCallId}`
-          : null;
-    if (key && (covered.get(key) || 0) >= payload.seq) continue;
-    client.send(payload);
-  }
-}
+// ---------------------------------------------------------------- HTTP
 
 async function route(req, res) {
+  if (shuttingDown) return json(res, 503, { ok: false, error: "shutting down" });
   const url = parseUrl(req.url);
   if (!url) return json(res, 400, { ok: false, error: "bad request url" });
   if (!hostAllowed(req)) return json(res, 403, { ok: false, error: "host not allowed" });
@@ -1282,80 +1536,14 @@ async function route(req, res) {
     return json(res, 400, { ok: false, error: "bad path" });
   }
 
-  if (req.method === "GET" && url.pathname === "/api/health") {
-    return json(res, 200, {
-      ok: true,
-      pid: process.pid,
-      cwd: CWD,
-      port: actualPort,
-      viewers: clients.size,
-      localViewers: [...clients].filter((c) => c.local && !c.closed).length,
-    });
+  // One URL per session; the shell is the same at every one of them, and it
+  // never spawns pi. A GET is a paint, not an action.
+  const page = /^\/s\/([^/]+)\/?$/.exec(pathname);
+  if (req.method === "GET" && (pathname === "/" || (page && SESSION_ID.test(page[1])))) {
+    return serveStatic(req, res, "/", url.searchParams.get("v"));
   }
 
-  if (req.method === "GET" && url.pathname === "/api/sessions") {
-    return handleSessions(req, res);
-  }
-
-  if (req.method === "GET" && url.pathname === "/api/models") {
-    try {
-      const [available, state] = [await rpc({ type: "get_available_models" }), await rpc({ type: "get_state" })];
-      const models = (available.success && available.data?.models) || [];
-      const current = state.success && state.data?.model ? `${state.data.model.provider}/${state.data.model.id}` : null;
-      return json(res, 200, {
-        ok: true,
-        current,
-        models: models.map((m) => ({
-          provider: m.provider,
-          id: m.id,
-          name: m.name || m.id,
-          contextWindow: m.contextWindow || 0,
-        })),
-      });
-    } catch (e) {
-      return json(res, 500, { ok: false, error: String(e.message || e) });
-    }
-  }
-
-  if (req.method === "GET" && url.pathname === "/api/thinking") {
-    try {
-      const [available, state] = [await rpc({ type: "get_available_thinking_levels" }), await rpc({ type: "get_state" })];
-      return json(res, 200, {
-        ok: true,
-        current: (state.success && state.data?.thinkingLevel) || null,
-        levels: (available.success && available.data?.levels) || [],
-      });
-    } catch (e) {
-      return json(res, 500, { ok: false, error: String(e.message || e) });
-    }
-  }
-
-  if (req.method === "GET" && url.pathname === "/api/commands") {
-    try {
-      const result = await rpc({ type: "get_commands" });
-      const commands = (result.success && result.data?.commands) || [];
-      return json(res, 200, {
-        ok: true,
-        commands: commands.map((c) => ({ name: c.name, description: c.description || "", source: c.source || "" })),
-      });
-    } catch (e) {
-      return json(res, 500, { ok: false, error: String(e.message || e) });
-    }
-  }
-
-  if (req.method === "POST" && url.pathname === "/api/session/new") {
-    return handleNewSession(req, res);
-  }
-
-  if (req.method === "POST" && url.pathname === "/api/session/switch") {
-    return handleSwitchSessions(req, res);
-  }
-
-  if (req.method === "POST" && url.pathname === "/api/session/delete") {
-    return handleDeleteSession(req, res);
-  }
-
-  if (req.method === "GET" && url.pathname === "/favicon.svg") {
+  if (req.method === "GET" && pathname === "/favicon.svg") {
     // U+F120 (nf-fa-terminal) outline from JetBrainsMono Nerd Font, 1000 upem.
     const svg =
       `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">` +
@@ -1366,72 +1554,58 @@ async function route(req, res) {
     return res.end(svg);
   }
 
-  if (req.method === "GET" && url.pathname === "/manifest.webmanifest") {
+  if (req.method === "GET" && pathname === "/manifest.webmanifest") {
     return serveManifest(res);
   }
 
-  if (req.method === "GET" && url.pathname === "/api/events") {
-    const sinceRaw = url.searchParams.get("since");
-    const since = sinceRaw == null ? null : Number(sinceRaw);
-    const session = String(url.searchParams.get("session") || "");
-    res.writeHead(200, {
-      "content-type": "text/event-stream",
-      "cache-control": "no-cache, no-transform",
-      connection: "keep-alive",
-      "x-accel-buffering": "no",
+  if (req.method === "GET" && pathname === "/api/health") {
+    let viewers = 0;
+    for (const rt of runtimes.values()) viewers += rt.clients.size;
+    return json(res, 200, {
+      ok: true,
+      pid: process.pid,
+      cwd: CWD,
+      port: actualPort,
+      sessions: runtimes.size,
+      viewers,
     });
-    res.write("retry: 1000\n\n");
-    const client = {
-      res,
-      // A tab on this machine arrives with 127.0.0.1 as its Host; a phone comes
-      // through tailscale serve and carries the tailnet name.
-      local: /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(String(req.headers.host || "")),
-      booting: true,
-      closed: false,
-      queue: [],
-      send(payload) {
-        if (this.closed) return;
-        try {
-          res.write(`data: ${JSON.stringify(payload)}\n\n`);
-        } catch {
-          this.closed = true;
-          clients.delete(this);
-          return;
-        }
-        if (res.writableLength > MAX_BACKLOG) dropClient(this, "backlog");
-      },
-    };
-    clients.add(client);
-    req.on("close", () => {
-      client.closed = true;
-      clients.delete(client);
-      try {
-        res.end();
-      } catch {}
-    });
-    bootstrap(client, { since, session }).catch(() => {});
-    return;
   }
 
-  if (req.method === "POST" && url.pathname === "/api/command") {
-    return handleCommand(req, res);
+  if (pathname === "/api/sessions") {
+    if (req.method === "GET") return handleSessions(req, res);
+    if (req.method === "POST") return handleMint(req, res);
   }
 
-  if (req.method === "POST" && url.pathname === "/api/send") {
-    return handleSend(req, res);
+  if (req.method === "POST" && pathname === "/api/session/delete") {
+    return handleDeleteSession(req, res);
   }
 
-  if (req.method === "POST" && url.pathname === "/api/stop") {
-    return handleStop(req, res);
+  const sessionMatch = /^\/api\/s\/([^/]+)(\/.*)?$/.exec(pathname);
+  if (sessionMatch) {
+    const id = sessionMatch[1];
+    const sub = sessionMatch[2] || "/";
+    if (!SESSION_ID.test(id)) return json(res, 400, { ok: false, error: "bad session id" });
+    if (SESSION_METHODS[sub] !== req.method) return json(res, 404, { ok: false, error: "not found" });
+    // A cross-site <img>/fetch to localhost must not spawn a pi child. Same-
+    // origin pages, same-site local pages and non-browser clients (no header)
+    // still pass.
+    const site = String(req.headers["sec-fetch-site"] || "");
+    if (site === "cross-site") return json(res, 403, { ok: false, error: "cross-site request" });
+    const rt = await getRuntime(id);
+    if (!rt) {
+      if (sub === "/events") return missingSession(res);
+      return json(res, 404, { ok: false, error: "session not found" });
+    }
+    return handleSessionRoute(rt, req, res, url, sub);
   }
 
-  if (req.method === "POST" && url.pathname === "/api/quit") {
+  if (req.method === "POST" && pathname === "/api/quit") {
     json(res, 200, { ok: true });
     setTimeout(() => shutdown(0), 150);
     return;
   }
 
-  if (req.method === "GET" && url.pathname === "/api/media") {
+  if (req.method === "GET" && pathname === "/api/media") {
     if (await serveMedia(res, url)) return;
     res.writeHead(404, { "content-type": "text/plain", "cache-control": "no-store" });
     res.end("not found");
@@ -1447,7 +1621,7 @@ async function route(req, res) {
 }
 
 const server = createServer((req, res) => {
-  // One bad request must not take down the server or orphan the pi child.
+  // One bad request must not take down the server or orphan a pi child.
   route(req, res).catch((err) => {
     console.error("pib: request failed", err);
     try {
@@ -1458,35 +1632,59 @@ const server = createServer((req, res) => {
 });
 
 setInterval(() => {
-  for (const c of clients) {
-    if (c.closed) continue;
-    try {
-      c.res.write(": ping\n\n");
-    } catch {
-      c.closed = true;
-      clients.delete(c);
+  for (const rt of runtimes.values()) {
+    for (const c of rt.clients) {
+      if (c.closed) continue;
+      try {
+        c.res.write(": ping\n\n");
+      } catch {
+        c.closed = true;
+        rt.clients.delete(c);
+      }
     }
   }
 }, 20000).unref();
 
-let actualPort = PORT;
+// Idle sessions are closed, not deleted: the file stays, and the URL brings
+// the process back. A run in flight, or any viewer, keeps the runtime alive.
+const IDLE_SECONDS = (() => {
+  const raw = String(process.env.PIB_SESSION_IDLE || "").trim().toLowerCase();
+  if (raw === "off" || raw === "0") return 0;
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? n : 600;
+})();
 
-function shutdown(code = 0) {
-  for (const c of clients) c.res.end();
-  clients.clear();
+setInterval(() => {
+  if (!IDLE_SECONDS) return;
+  const now = Date.now();
+  for (const [id, rt] of runtimes) {
+    if (rt.disposed || rt.streaming || rt.clients.size) continue;
+    if (now - rt.lastUsed < IDLE_SECONDS * 1000) continue;
+    runtimes.delete(id);
+    console.log(`pib: closing idle session ${id}`);
+    disposeRuntime(rt);
+  }
+}, 30000).unref();
+
+let actualPort = PORT;
+let shuttingDown = false;
+
+async function shutdown(code = 0) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  const rts = [...runtimes.values()];
+  for (const rt of rts) disposeRuntime(rt);
   server.close();
-  try {
-    pi.stdin.end();
-  } catch {}
-  const force = setTimeout(() => {
-    try {
-      pi.kill("SIGKILL");
-    } catch {}
-    process.exit(code);
-  }, 2500);
-  force.unref();
-  pi.once("exit", () => process.exit(code));
-  setTimeout(() => process.exit(code), 3000).unref();
+  const waits = [...children].map(
+    (pi) =>
+      new Promise((resolve) => {
+        if (pi.exitCode !== null || pi.signalCode !== null) return resolve();
+        pi.once("exit", resolve);
+        setTimeout(resolve, 3000).unref();
+      }),
+  );
+  await Promise.race([Promise.all(waits), sleep(3200)]);
+  process.exit(code);
 }
 
 process.on("SIGTERM", () => shutdown(0));
@@ -1501,9 +1699,11 @@ process.on("uncaughtException", (err) => {
   console.error("pib: uncaught exception", err);
 });
 process.on("exit", () => {
-  try {
-    pi.kill();
-  } catch {}
+  for (const pi of children) {
+    try {
+      pi.kill("SIGKILL");
+    } catch {}
+  }
 });
 
 server.on("clientError", (_err, socket) => socket.destroy());

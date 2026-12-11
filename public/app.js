@@ -1648,6 +1648,16 @@
     input.focus({ preventScroll: true });
   }
 
+  // `/new` and a session switch both reload, and the server's `state`
+  // broadcast arrives first and asks for a reload of its own: the page used to
+  // reload twice, and the second blank frame is the one you notice.
+  let reloading = false;
+  function reload() {
+    if (reloading) return;
+    reloading = true;
+    location.reload();
+  }
+
   async function newSession() {
     if (S.streaming) {
       push({ role: "note", tone: "err", text: "a run is in progress — stop it first" });

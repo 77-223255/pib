@@ -935,7 +935,29 @@ async function serveMedia(res, url) {
 // builds of this file, so keep their gzip in memory and hand out 304s.
 const gzipCache = new Map();
 
-async function serveStatic(req, res, pathname) {
+// A URL that changes with the content can be cached forever: the browser then
+// paints from cache on a reload — /new and /resume both reload — instead of
+// waiting for the stylesheet, and an edited file gets a new URL by itself.
+const assetVersions = new Map();
+function assetVersion(rel) {
+  let st;
+  try {
+    st = statSync(path.join(PUBLIC_DIR, rel));
+  } catch {
+    return "";
+  }
+  const stamp = `${st.mtimeMs}:${st.size}`;
+  const hit = assetVersions.get(rel);
+  if (hit && hit.stamp === stamp) return hit.version;
+  let version = "";
+  try {
+    version = createHash("sha1").update(readFileSync(path.join(PUBLIC_DIR, rel))).digest("base64url").slice(0, 10);
+  } catch {}
+  assetVersions.set(rel, { stamp, version });
+  return version;
+}
+
+async function serveStatic(req, res, pathname, version) {
   const rel = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
   const file = path.resolve(PUBLIC_DIR, rel);
   if (!file.startsWith(PUBLIC_DIR + path.sep)) return false;
@@ -947,10 +969,12 @@ async function serveStatic(req, res, pathname) {
   }
   const dynamic = rel === "index.html";
   if (dynamic) body = Buffer.from(injectTheme(body.toString("utf8")));
+  // Only a URL the page itself asked for by version is immutable.
+  const fixed = !dynamic && version && version === assetVersion(rel);
 
   const etag = `"${createHash("sha1").update(body).digest("base64url").slice(0, 16)}"`;
   if (req.headers["if-none-match"] === etag) {
-    res.writeHead(304, { etag, "cache-control": dynamic ? "no-cache" : "max-age=0, stale-while-revalidate=600" });
+    res.writeHead(304, { etag, "cache-control": fixed ? IMMUTABLE : "no-cache" });
     res.end();
     return true;
   }
@@ -958,11 +982,10 @@ async function serveStatic(req, res, pathname) {
   const type = MIME[path.extname(file)] || "application/octet-stream";
   const headers = {
     "content-type": type,
-    // Always revalidate, but never block the paint on it: a cached copy is
-    // served while the check runs, so a reload — /new and /resume both reload —
-    // does not show an unstyled frame while the CSS is in flight. index.html
-    // is the theme itself, so it waits.
-    "cache-control": dynamic ? "no-cache" : "max-age=0, stale-while-revalidate=600",
+    // The page names each asset by its content, so a versioned URL never
+    // changes and a reload paints from cache without revalidating. Anything
+    // unversioned (a hard reload, a stale tab) revalidates as before.
+    "cache-control": fixed ? IMMUTABLE : "no-cache",
     etag,
     vary: "accept-encoding",
   };
@@ -1033,8 +1056,14 @@ function injectTheme(html) {
 html{background:${theme.bg};color:${theme.fg};color-scheme:${theme.mode}}`;
   return html
     .replace("/* THEME */", vars)
-    .replace('<meta name="theme-color" content="#121212" />', `<meta name="theme-color" content="${theme.bg}" />`);
+    .replace('<meta name="theme-color" content="#121212" />', `<meta name="theme-color" content="${theme.bg}" />`)
+    .replace(/(href|src)="(\/(?:style\.css|app\.js|vendor\/[^"?]+))"/g, (whole, attr, url) => {
+      const version = assetVersion(url.slice(1));
+      return version ? `${attr}="${url}?v=${version}"` : whole;
+    });
 }
+
+const IMMUTABLE = "public, max-age=31536000, immutable";
 
 const BODY_LIMIT = 48 * 1024 * 1024;
 
@@ -1410,7 +1439,7 @@ async function route(req, res) {
   }
 
   if (req.method === "GET" || req.method === "HEAD") {
-    if (await serveStatic(req, res, pathname)) return;
+    if (await serveStatic(req, res, pathname, url.searchParams.get("v"))) return;
   }
 
   res.writeHead(404, { "content-type": "text/plain" });

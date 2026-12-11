@@ -95,8 +95,8 @@ Keep it on `serve` and never `funnel`.
   follow; the `↓` arrow brings it back.
 - The line above the composer is the context meter — green, yellow past 70%, red past 90% — and the
   status bar carries the folder, the model, the provider and the thinking level.
-- Type is in `rem`, so the browser's own font size scales the text. Static files revalidate behind
-  the cached copy, so a reload paints at once instead of waiting for the stylesheet, and the service
-  worker is network-first with a cache behind it, so a dead tunnel still shows the last shell.
+- Type is in `rem`, so the browser's own font size scales the text. Static files are named by their
+  content, so a reload paints from cache instead of waiting for the stylesheet; the service worker is
+  network-first with a cache behind it, so a dead tunnel still shows the last shell.
 - Binds `127.0.0.1` and checks the `Origin` header on POST. `PIB_PORT`, `PIB_MODEL`, `PIB_PROVIDER`
   and `PIB_NO_OPEN` change the defaults.

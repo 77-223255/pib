@@ -639,7 +639,7 @@
     // that counts while it streams is a bar that flickers.
     const failed = !open && b.isError ? oneLine(cleanOutput(b.output, b.details)).slice(0, 160) : "";
     return (
-      `<div class="tool${state}${open ? " open" : ""}" data-tool="${esc(name)}">` +
+      `<div class="tool${state}${open ? " open" : ""}" data-tool="${esc(name)}" data-key="${esc(blockKey(b, index))}">` +
       `<button class="tool-h" type="button" data-i="${index}" aria-expanded="${open}">` +
       `<span class="name">${esc(name)}</span>` +
       (target ? `<span class="args">${esc(target)}</span>` : "") +
@@ -666,7 +666,7 @@
   function thinkHtml(b, index, live) {
     const open = b.open === true;
     return (
-      `<div class="think${live ? " live" : ""}${open ? " open" : ""}">` +
+      `<div class="think${live ? " live" : ""}${open ? " open" : ""}" data-key="think:${index}">` +
       `<button class="think-h" type="button" data-i="${index}" aria-expanded="${open}">` +
       `<span class="name">${live ? "thinking…" : "thinking"}</span>` +
       `</button>` +
@@ -735,6 +735,77 @@
     }
   }
 
+  // ------------------------------------------------------------ motion
+
+  // A damped spring written out as a CSS `linear()` easing: one small overshoot,
+  // then settled. Generated, because it is a curve, not a list to hand-tune.
+  const SPRING = (() => {
+    // Underdamped, ζ = 0.55: it goes past the mark once by about a tenth of the
+    // distance it travelled, then settles. Under 0.7 is what makes it read as
+    // elastic rather than merely eased.
+    const z = 0.55;
+    const w0 = 16;
+    const wd = w0 * Math.sqrt(1 - z * z);
+    const at = (t) => 1 - Math.exp(-z * w0 * t) * (Math.cos(wd * t) + ((z * w0) / wd) * Math.sin(wd * t));
+    const n = 36;
+    const stops = [];
+    for (let i = 0; i <= n; i++) stops.push(+at((i / n) * 0.75).toFixed(4));
+    stops[n] = 1;
+    return `linear(${stops.join(", ")})`;
+  })();
+
+  // The reader asked the system not to move things: honour it everywhere, and
+  // follow the setting when it changes instead of asking once per frame.
+  const still = matchMedia("(prefers-reduced-motion: reduce)");
+  let stillOn = still.matches;
+  still.addEventListener("change", (e) => {
+    stillOn = e.matches;
+  });
+  const reduced = () => stillOn;
+
+  const blockKey = (b, index) => String(b.id || `t${index}`);
+
+  // The row rises the last few pixels into place instead of being there.
+  function reveal(el, rise = 8, delay = 0) {
+    el.animate([{ opacity: 0, transform: `translateY(${rise}px) scale(0.985)` }, { opacity: 1, transform: "none" }], {
+      duration: 480,
+      easing: SPRING,
+      delay,
+    });
+  }
+
+  // Each row animates once, on the frame it first appears. The message is
+  // rebuilt whole twenty times a second while it streams, so anything keyed to
+  // the node would restart every frame; the key is the block, not the element.
+  // A whole page or a resumed session is not "arriving": its rows are already
+  // history, and a hundred of them rising at once would be noise.
+  let quiet = false;
+
+  function revealNew(node, msg) {
+    if (!msg._shown) msg._shown = new Set();
+    let i = 0;
+    for (const el of node.querySelectorAll("[data-key]")) {
+      const key = el.dataset.key;
+      if (!key || msg._shown.has(key)) continue;
+      msg._shown.add(key);
+      if (quiet || reduced()) continue;
+      // A burst of calls lands as a cascade rather than a single thud.
+      reveal(el, 8, Math.min(i++ * 26, 160));
+    }
+  }
+
+  // Which tool rows are running, and which are open, so that the paint can tell
+  // a state change from a repaint.
+  function blockStates(msg) {
+    const map = new Map();
+    for (const [i, b] of (msg.blocks || []).entries()) {
+      if (b.kind === "tool") map.set(blockKey(b, i), { running: !!b.running, open: b.open === true });
+    }
+    return map;
+  }
+
+  const byKey = (node, key) => node.querySelector(`[data-key="${CSS.escape(key)}"]`);
+
   function paint(node, msg) {
     node._msg = msg;
     let html;
@@ -759,9 +830,43 @@
     // that is not on screen while the bar is folded: rebuilding the whole
     // message twenty times a second for nothing makes the bar flicker.
     if (html !== node._html) {
+      const before = msg._states;
+      const after = msg.role === "assistant" ? blockStates(msg) : null;
+      // A bar that was running and is not any more settles: its wash is
+      // captured from the element that is about to be replaced, so the colour
+      // carries across instead of snapping.
+      const washes = new Map();
+      if (before && after && !reduced()) {
+        for (const [key, state] of after) {
+          if (!before.get(key)?.running || state.running) continue;
+          const el = byKey(node, key);
+          if (el) washes.set(key, getComputedStyle(el).backgroundColor);
+        }
+      }
       node._html = html;
       node.innerHTML = html;
       msg._bytes = html.length;
+      if (after) {
+        msg._states = after;
+        if (before) {
+          for (const [key, state] of after) {
+            const was = before.get(key);
+            if (!was) continue;
+            const el = byKey(node, key);
+            if (!el) continue;
+            if (!was.open && state.open) {
+              // Opening: what was behind the tap slides out from the bar.
+              for (const child of [...el.children].slice(1)) reveal(child, -4);
+            }
+            const from = washes.get(key);
+            if (from) {
+              const to = getComputedStyle(el).backgroundColor;
+              if (to !== from) el.animate([{ backgroundColor: from }, { backgroundColor: to }], { duration: 520, easing: SPRING });
+            }
+          }
+        }
+      }
+      revealNew(node, msg);
     }
     // Highlighting is not part of the HTML: the last frame of a streaming
     // message can be byte-identical to the finished one, and this is the paint
@@ -789,7 +894,7 @@
     }
     dirty.clear();
     if (S.streaming) updateStatus();
-    if (pinned && !scrolling()) pinBottom();
+    if (pinned && !scrolling()) pinBottom(true);
     updateJump();
   }
 
@@ -804,12 +909,42 @@
   }
 
   function updateJump() {
-    const show = S.messages.length > 0 && !nearBottom() && !R.open && !C.open && !P.open;
+    // While the page is following the reply, a few pixels behind the bottom is
+    // not "scrolled away": the arrow would flicker on every frame of a glide.
+    const show = S.messages.length > 0 && !nearBottom() && !stick && !R.open && !C.open && !P.open;
     jumpBtn.hidden = !show;
   }
 
-  function pinBottom() {
-    logEl.scrollTop = logEl.scrollHeight;
+  // Following is a glide, not a jump. Content arrives in ~50ms steps, and
+  // stepping after it reads as stutter; the loop asks for the bottom again
+  // every frame instead of storing it, because the bottom keeps moving.
+  let gliding = 0;
+  function pinBottom(glide) {
+    const bottom = () => logEl.scrollHeight - logEl.clientHeight;
+    if (!glide || reduced()) {
+      cancelAnimationFrame(gliding);
+      gliding = 0;
+      logEl.scrollTop = logEl.scrollHeight;
+      return;
+    }
+    if (gliding) return;
+    const step = () => {
+      if (!stick || scrolling()) {
+        gliding = 0;
+        return;
+      }
+      const gap = bottom() - logEl.scrollTop;
+      if (gap <= 1) {
+        logEl.scrollTop = bottom();
+        gliding = 0;
+        return;
+      }
+      // Closes most of the gap in about four frames: quick enough to keep up
+      // with a streaming reply, slow enough to be seen as movement.
+      logEl.scrollTop += gap * 0.32;
+      gliding = requestAnimationFrame(step);
+    };
+    gliding = requestAnimationFrame(step);
   }
 
   // While a finger or a wheel is on the transcript, the newest line is not the
@@ -861,6 +996,7 @@
     msg._node = node;
     S.messages.push(msg);
     paint(node, msg);
+    if (!reduced()) reveal(node, 8);
     trimTranscript();
     if (pinned && !scrolling()) pinBottom();
     return msg;
@@ -877,6 +1013,7 @@
   function renderAll() {
     transcript.innerHTML = "";
     transcript._cut = false;
+    quiet = true;
     const frag = document.createDocumentFragment();
     for (const msg of S.messages) {
       const node = document.createElement("div");
@@ -886,6 +1023,7 @@
       paint(node, msg);
     }
     transcript.appendChild(frag);
+    quiet = false;
     trimTranscript();
     renderQueued();
     stick = true;
@@ -2481,13 +2619,13 @@
   // Images and expanding tool boxes grow the transcript after the frame is
   // painted; keep the view on the newest line if that is where the reader is.
   new ResizeObserver(() => {
-    if (stick && !scrolling()) pinBottom();
+    if (stick && !scrolling()) pinBottom(true);
     else updateJump();
   }).observe(transcript);
 
   jumpBtn.addEventListener("click", () => {
     stick = true;
-    pinBottom();
+    pinBottom(true);
     updateJump();
     input.focus({ preventScroll: true });
   });

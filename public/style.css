@@ -462,6 +462,8 @@ body {
   --lip: color-mix(in srgb, var(--hue) 20%, #000);
   --lip: hsl(from var(--hue) h calc(s * 0.85) 9%);
   position: relative;
+  display: flex;
+  flex-direction: column;
   margin: 5px 0;
   padding: 0.3em var(--inset) 0.38em;
   background: var(--wash);
@@ -498,17 +500,19 @@ body {
   filter: brightness(1.25);
 }
 
-/* The numbers close the header on the right: the duration bright, the count
-   dim, in the same spots on every card. */
-.card-meta {
-  display: inline-flex;
+/* The number sits under the card, not in its header: the header names the
+   work, the foot says how long it took. */
+.card-foot {
+  display: flex;
   gap: 0.6em;
-  margin-left: auto;
+  justify-content: flex-end;
+  margin-top: auto;
+  padding-top: 0.25em;
   color: var(--meta);
   white-space: nowrap;
 }
 
-.card-meta .dur {
+.card-foot .dur {
   color: var(--fg);
 }
 
@@ -524,44 +528,73 @@ body {
   overflow-wrap: anywhere;
 }
 
-/* A deck is the run of cards in one answer. Closed, the cards lie on top of
-   each other like a hand of cards on a table: every card but the last shows
-   only a strip, its top edge and its colour, and the shadow of the card above
-   falls across it. A tap anywhere on the deck lays the hand out. */
-.deck {
-  margin: 6px 0;
-  padding-top: 2px;
+/* The card lane: one row, all session long, running across the bottom of the
+   page above the composer. It only ever grows to the right, and the card the
+   model is writing sits at the end of it. */
+#cards {
+  --inset: 0.6rem;
+  --meta: color-mix(in srgb, var(--fg) 58%, var(--bg));
+  display: flex;
+  gap: 8px;
+  height: clamp(3.5rem, 13vh, 6rem);
+  margin-bottom: 4px;
+  padding: 3px 10px 5px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  touch-action: pan-x;
+  scrollbar-width: none;
 }
 
-.deck.folded {
-  cursor: pointer;
-  user-select: none;
+#cards::-webkit-scrollbar {
+  display: none;
 }
 
-.deck.folded .card {
+/* An opened card takes the room it needs, and the whole lane grows with it. */
+#cards.tall {
+  height: min(40vh, 21rem);
+}
+
+#cards .card {
+  flex: 0 0 auto;
+  width: clamp(104px, 32vw, 168px);
+  height: 100%;
   margin: 0;
-  /* Each card sits in the shadow of the card above it, and its own top edge
-     catches the light: that pairing is what makes a pile read as layers
-     rather than as stripes. */
-  box-shadow:
-    0 -5px 10px rgb(0 0 0 / 80%),
-    0 2px 0 var(--lip),
-    inset 0 1px 0 rgb(255 255 255 / 12%);
-}
-
-/* Every card in a closed deck is a strip, the front one included; the pile is
-   the object. */
-.deck.folded .card + .card {
-  margin-top: -1.05rem;
-}
-
-.deck.folded .card-h {
-  visibility: hidden;
-}
-
-.deck.folded .card:last-child {
-  height: 0.58rem;
   overflow: hidden;
+  font-size: 0.8em;
+}
+
+/* When one card is open and the lane grows, the rest keep their own height:
+   the open card is the tall one, the others stay tiles. */
+#cards.tall .card:not(.open) {
+  height: clamp(3.5rem, 13vh, 6rem);
+}
+
+#cards .card-h {
+  flex: 0 0 auto;
+}
+
+/* The body is the part that gives: it takes the room left in the tile and
+   scrolls, so a long output stays inside its own card. */
+#cards .card-b {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  animation: card-in 120ms ease-out;
+}
+
+@keyframes card-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Inside a tile the card scrolls as one piece: a code block must not open a
+   second scroller of its own. */
+#cards .tool-o,
+#cards .tool-code,
+#cards .cb pre {
+  max-height: none;
 }
 
 /* Thinking is not a tool: its own hue keeps it apart from every tool card. */

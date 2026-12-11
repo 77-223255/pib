@@ -11,6 +11,7 @@
   const sendBtn = $("send");
   const fileInput = $("file");
   const jumpBtn = $("jump");
+  const lane = $("cards");
   const progress = $("progress");
   const progressBar = $("progress-bar");
 
@@ -560,25 +561,16 @@
     return text ? copyBlock(`<pre class="tool-o">${esc(text)}</pre>`, "") : "";
   }
 
-  // The meta line (duration, size) closes the block on the right, the same
-  // place in every box. The bare number is the line count; the word was noise.
-  function outputLines(b) {
-    return lineCount(cleanOutput(b.output, b.details));
-  }
-
   function fmtDur(ms) {
     return ms >= 1000 ? (ms / 1000).toFixed(1) + "s" : Math.round(ms) + "ms";
   }
 
+  // The foot of a card carries one number: how long the work took. A call that
+  // never ran says so instead.
   function toolStatus(b) {
-    // A running call says nothing on the right; the count would change under
-    // the bar's own label every few frames.
     if (b.running) return "";
-    let out = b.durationMs == null ? "" : `<span class="dur">${fmtDur(b.durationMs)}</span>`;
-    const lines = outputLines(b);
-    if (lines) out += `<span class="lines">${lines}</span>`;
-    if (!lines && b.noResult) out += `<span class="lines">no result</span>`;
-    return out;
+    if (b.noResult) return `<span class="lines">no result</span>`;
+    return b.durationMs == null ? "" : `<span class="dur">${fmtDur(b.durationMs)}</span>`;
   }
 
   function toolWarnings(b) {
@@ -631,7 +623,7 @@
   // back to a JSON argument block plus its output.
   const PLAIN_OUTPUT = new Set(["bash", "powershell", "grep", "find", "ls", "web_fetch", "web_search", "tool_search"]);
 
-  function toolHtml(b, index) {
+  function toolHtml(b, index, mi) {
     const name = b.name || "tool";
     const args = b.args || {};
     const target = toolTarget(name, args);
@@ -655,11 +647,10 @@
     // Folded, a call is one bar and nothing else: the tool in its own hue and
     // its state. What it acted on is a detail, and details live behind the tap.
     return (
-      `<div class="card tool${state}${open ? " open" : ""}" data-tool="${esc(name)}" data-i="${index}">` +
+      `<div class="card tool${state}${open ? " open" : ""}" data-tool="${esc(name)}" data-i="${index}" data-m="${mi}">` +
       `<button class="card-h tool-h" type="button" data-i="${index}" aria-expanded="${open}">` +
       `<span class="name">${esc(name)}</span>` +
       (open && target ? `<span class="args">${esc(target)}</span>` : "") +
-      `<span class="card-meta tool-status">${toolStatus(b)}</span>` +
       `</button>` +
       (open
         ? `<div class="card-b"><div class="card-t">` +
@@ -668,6 +659,7 @@
           `</div></div>`
         : "") +
       toolWarnings(b) +
+      `<div class="card-foot tool-status">${toolStatus(b)}</div>` +
       `</div>`
     );
   }
@@ -675,94 +667,90 @@
 
 
   // Thinking is a state, not prose: one line saying that it is thinking, how
-  // long it thought, and — only if asked — the text itself. The rail on the
-  // left keeps the message whole while the body is folded away.
-  function lineCount(text) {
-    return text ? text.split("\n").length : 0;
-  }
-
+  // long it took underneath, and — only if asked — the text itself.
   function lastIndexOfKind(blocks, kind) {
     for (let i = (blocks || []).length - 1; i >= 0; i--) if (blocks[i].kind === kind) return i;
     return -1;
   }
 
-  function thinkHtml(b, index, live) {
+  function thinkHtml(b, index, mi, live) {
     const open = b.open === true;
-    const lines = lineCount(String(b.text || "").trim());
+    const took = live || b.durationMs == null ? "" : `<span class="dur">${fmtDur(b.durationMs)}</span>`;
     return (
-      `<div class="card think${live ? " live" : ""}${open ? " open" : ""}" data-i="${index}">` +
+      `<div class="card think${live ? " live" : ""}${open ? " open" : ""}" data-i="${index}" data-m="${mi}">` +
       `<button class="card-h think-h" type="button" data-i="${index}" aria-expanded="${open}">` +
       `<span class="name">${live ? "thinking…" : "thinking"}</span>` +
-      (live
-        ? ""
-        : `<span class="card-meta think-status">` +
-          (b.durationMs == null ? "" : `<span class="meta dur">${fmtDur(b.durationMs)}</span>`) +
-          (!lines ? "" : `<span class="meta lines">${lines}</span>`) +
-          `</span>`) +
       `</button>` +
       (open ? `<div class="card-b"><div class="card-t">${esc(b.text)}</div></div>` : "") +
+      `<div class="card-foot">${took}</div>` +
       `</div>`
     );
   }
 
+  // The transcript is what the model said back: prose, and the notes pi leaves
+  // on a failed turn. Its thinking and its tool calls go to the card lane.
   function assistantHtml(msg) {
-    // Which thinking block, if any, is being written right now: the last one,
-    // and only while the model is actually thinking.
-    const thinkingAt =
-      S.streaming && msg.live && S.phase === "thinking" ? lastIndexOfKind(msg.blocks, "thinking") : -1;
-    const blocks = msg.blocks || [];
     let out = "";
-    // Consecutive cards are one deck: closed, they are stacked on top of each
-    // other with only a strip of every card showing, and a tap anywhere on the
-    // deck lays them out. Prose between them ends the deck.
-    let deck = "";
-    const closeDeck = () => {
-      if (!deck) return;
-      out += `<div class="deck${msg.deckOpen ? "" : " folded"}">${deck}</div>`;
-      deck = "";
-    };
-    for (let i = 0; i < blocks.length; i++) {
-      const b = blocks[i];
-      if (b.kind === "text") {
-        if (!b.text) continue;
-        closeDeck();
-        out += `<div class="md">${md(b.text)}</div>`;
-      } else if (b.kind === "thinking") {
-        if (!b.text) continue;
-        deck += thinkHtml(b, i, i === thinkingAt);
-      } else if (b.kind === "tool") {
-        // Tool results never mutate in place, so reference comparison is exact
-        // and avoids re-escaping a large output on every streaming frame.
-        if (
-          !b._html ||
-          b._cOpen !== b.open ||
-          b._cName !== b.name ||
-          b._cArgs !== b.args ||
-          b._cRunning !== b.running ||
-          b._cError !== b.isError ||
-          b._cOutput !== b.output ||
-          b._cDuration !== b.durationMs ||
-          b._cDetails !== b.details ||
-          b._cImages !== b.images
-        ) {
-          b._html = toolHtml(b, i);
-          b._cOpen = b.open;
-          b._cName = b.name;
-          b._cArgs = b.args;
-          b._cRunning = b.running;
-          b._cError = b.isError;
-          b._cOutput = b.output;
-          b._cDuration = b.durationMs;
-          b._cDetails = b.details;
-          b._cImages = b.images;
-        }
-        deck += b._html;
-      }
+    for (const b of msg.blocks || []) {
+      if (b.kind === "text" && b.text) out += `<div class="md">${md(b.text)}</div>`;
     }
-    closeDeck();
     if (!msg.live && msg.error) out += `<div class="note err">${esc(msg.error)}</div>`;
     else if (!msg.live && msg.stopReason === "length") out += `<div class="note">reply hit the output limit</div>`;
     return out;
+  }
+
+  // Work is one row, across: every thinking block and every tool call of the
+  // session lies in a single lane under the transcript, and the lane only ever
+  // grows to the right. Reading down is the conversation; reading across is
+  // what the model did.
+  const LANE_MAX = 60;
+  let laneHtml = "";
+  let laneStick = true;
+
+  function renderLane() {
+    // The last thinking block of a live turn is the one being written.
+    let liveMsg = -1;
+    let liveBlock = -1;
+    if (S.streaming && S.phase === "thinking") {
+      for (let mi = S.messages.length - 1; mi >= 0 && liveBlock < 0; mi--) {
+        const m = S.messages[mi];
+        if (!m.live || !m.blocks) continue;
+        const at = lastIndexOfKind(m.blocks, "thinking");
+        if (at >= 0) {
+          liveMsg = mi;
+          liveBlock = at;
+        }
+      }
+    }
+    const cards = [];
+    let open = false;
+    for (let mi = 0; mi < S.messages.length; mi++) {
+      const m = S.messages[mi];
+      if (!m.blocks) continue;
+      for (let bi = 0; bi < m.blocks.length; bi++) {
+        const b = m.blocks[bi];
+        if (b.open) open = true;
+        if (b.kind === "thinking") {
+          if (!b.text) continue;
+          cards.push(thinkHtml(b, bi, mi, mi === liveMsg && bi === liveBlock));
+        } else if (b.kind === "tool") {
+          cards.push(toolHtml(b, bi, mi));
+        }
+      }
+    }
+    const shown = cards.slice(-LANE_MAX);
+    const html = shown.join("");
+    // Show the lane before scrolling it: a hidden element has no width to
+    // scroll, so the newest card would stay off to the right.
+    if (lane.hidden !== !shown.length) lane.hidden = !shown.length;
+    // An opened card needs room, so the lane itself grows while one is open.
+    lane.classList.toggle("tall", open);
+    if (html !== laneHtml) {
+      laneHtml = html;
+      lane.innerHTML = html;
+      highlightIn(lane);
+      if (laneStick) lane.scrollLeft = lane.scrollWidth;
+    }
   }
 
   function highlightIn(node) {
@@ -802,22 +790,7 @@
     if (html !== node._html) {
       node._html = html;
       node.innerHTML = html;
-      msg._bytes = html.length;
-      if (msg._unfold != null) {
-        const body = node.querySelector(`.card[data-i="${msg._unfold}"] .card-b`);
-        msg._unfold = null;
-        if (body) {
-          body.style.height = "0px";
-          requestAnimationFrame(() => {
-            body.style.transition = "height 190ms cubic-bezier(0.2, 0.7, 0.3, 1)";
-            body.style.height = body.scrollHeight + "px";
-            setTimeout(() => {
-              body.style.height = "";
-              body.style.transition = "";
-            }, 210);
-          });
-        }
-      }
+
     }
     // Highlighting is not part of the HTML: the last frame of a streaming
     // message can be byte-identical to the finished one, and this is the paint
@@ -844,6 +817,7 @@
       if (msg._node) paint(msg._node, msg);
     }
     dirty.clear();
+    renderLane();
     if (S.streaming) updateStatus();
     if (pinned && !scrolling()) pinBottom();
     updateJump();
@@ -918,6 +892,7 @@
     S.messages.push(msg);
     paint(node, msg);
     trimTranscript();
+    renderLane();
     if (pinned && !scrolling()) pinBottom();
     return msg;
   }
@@ -944,6 +919,7 @@
     transcript.appendChild(frag);
     trimTranscript();
     renderQueued();
+    renderLane();
     stick = true;
     pinBottom();
     updateJump();
@@ -2469,61 +2445,17 @@
     zoomImg.removeAttribute("src");
   }
 
-  logEl.addEventListener("click", (event) => {
-    const folded = event.target.closest(".deck.folded");
-    if (folded) {
-      const msg = folded.closest(".msg")?._msg;
-      if (msg) {
-        msg.deckOpen = true;
-        schedule(msg);
-        return;
-      }
-    }
-    // A tap on the table — anywhere that is not a laid-out hand — picks the
-    // hands back up. The cards keep what was opened on them.
-    if (!event.target.closest(".deck")) {
-      for (const m of S.messages) {
-        if (!m.deckOpen) continue;
-        m.deckOpen = false;
-        schedule(m);
-      }
-    }
+  // Any image anywhere opens full screen: in the prose, or inside a card.
+  const onImageClick = (event) => {
     const img = event.target.closest("img");
-    if (img && logEl.contains(img)) {
-      openZoom(img.currentSrc || img.src);
-      return;
-    }
-    const head = event.target.closest(".think-h, .tool-h");
-    if (!head) return;
-    const msg = head.closest(".msg")?._msg;
-    const b = msg && msg.blocks && msg.blocks[Number(head.dataset.i)];
-    if (!b) return;
-    const want = head.classList.contains("think-h") ? "thinking" : "tool";
-    if (b.kind !== want) return;
-    // A card that closes shrinks first and is dropped after; a card that opens
-    // is drawn at full height by the next paint and folded back to nothing
-    // there, on the frame after, so the grow is animated.
-    if (b.open) {
-      const body = head.closest(".card")?.querySelector(".card-b");
-      b.open = false;
-      if (body) {
-        body.style.height = body.scrollHeight + "px";
-        body.style.transition = "height 150ms ease-in";
-        requestAnimationFrame(() => {
-          body.style.height = "0px";
-        });
-        setTimeout(() => schedule(msg), 155);
-        return;
-      }
-      schedule(msg);
-      return;
-    }
-    b.open = true;
-    msg._unfold = Number(head.dataset.i);
-    schedule(msg);
-  });
+    if (img) openZoom(img.currentSrc || img.src);
+  };
+  logEl.addEventListener("click", onImageClick);
+  lane.addEventListener("click", onImageClick);
 
-  logEl.addEventListener("click", async (event) => {
+  // Copy buttons live in both places — in the prose and in a card's body — so
+  // both surfaces answer to the same handler.
+  async function onCopyClick(event) {
     const btn = event.target.closest("button.copy");
     if (!btn) return;
     event.preventDefault();
@@ -2539,7 +2471,29 @@
       btn.textContent = "copy";
       btn.classList.remove("done", "failed");
     }, 1200);
+  }
+
+  logEl.addEventListener("click", onCopyClick);
+  lane.addEventListener("click", onCopyClick);
+
+  lane.addEventListener("click", (event) => {
+    const head = event.target.closest(".card-h");
+    if (!head) return;
+    const card = head.closest(".card");
+    const msg = S.messages[Number(card.dataset.m)];
+    const b = msg && msg.blocks && msg.blocks[Number(head.dataset.i)];
+    if (!b || b.kind === "text") return;
+    b.open = !b.open;
+    renderLane();
   });
+
+  lane.addEventListener(
+    "scroll",
+    () => {
+      laneStick = lane.scrollLeft + lane.clientWidth >= lane.scrollWidth - 40;
+    },
+    { passive: true },
+  );
 
   logEl.addEventListener("touchstart", gestureBegins, { passive: true });
   logEl.addEventListener("touchend", gestureEnds, { passive: true });

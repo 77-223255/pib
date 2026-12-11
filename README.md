@@ -148,8 +148,9 @@ one block: while the tool runs the box takes that tool's own color (read blue, b
 violet, and so on), then the background turns green when it is done and red when it failed. Inside,
 tools get their own layout: bash (command and full output), read/write (highlighted source), edit
 (coloured diff), codemode (highlighted script); other tools show their arguments and output. A
-command or path in the header is never cut with an ellipsis, it wraps. The last line of the block,
-on the left, says how long it took, how many lines it produced and whether it is still running.
+command or path in the header is never cut with an ellipsis, it wraps. A running call says nothing
+there: its name pulses, the way a live thinking row does. Once it is done the right end says how
+long it took and how many lines it produced.
 Output is never cut: long output scrolls inside the block, and pi's truncation note still names the
 full-output file. Images and errors from tool results are shown in the same block.
 

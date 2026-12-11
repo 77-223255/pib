@@ -560,9 +560,8 @@
     return text ? copyBlock(`<pre class="tool-o">${esc(text)}</pre>`, "") : "";
   }
 
-  // The meta line (running, duration, size) closes the block on the left,
-  // the same place in every tool box.
-  // The bare number is the line count; the word for it was noise.
+  // The meta line (duration, size) closes the block on the right, the same
+  // place in every box. The bare number is the line count; the word was noise.
   function outputLines(b) {
     return lineCount(cleanOutput(b.output, b.details));
   }
@@ -572,16 +571,13 @@
   }
 
   function toolStatus(b) {
-    let out = "";
-    if (b.running) out += `<span class="dur">running…</span>`;
-    else if (b.durationMs != null) out += `<span class="dur">${fmtDur(b.durationMs)}</span>`;
-    // The count is for the finished call; while it runs it would change under
-    // the bar's own label every few frames.
-    if (!b.running) {
-      const lines = outputLines(b);
-      if (lines) out += `<span class="lines">${lines}</span>`;
-      if (!lines && b.noResult) out += `<span class="lines">no result</span>`;
-    }
+    // A running call says nothing on the right: its name pulses instead, the
+    // way a live thinking row does, and the count would change under it.
+    if (b.running) return "";
+    let out = b.durationMs == null ? "" : `<span class="dur">${fmtDur(b.durationMs)}</span>`;
+    const lines = outputLines(b);
+    if (lines) out += `<span class="lines">${lines}</span>`;
+    if (!lines && b.noResult) out += `<span class="lines">no result</span>`;
     return out;
   }
 

@@ -76,6 +76,10 @@ body {
 
 #log {
   flex: 1 1 auto;
+  /* One inset for the block-level rows, declared where their font size is
+     the page's, so a tool bar and a thinking row line up exactly. */
+  --inset: 0.75rem;
+  --meta: color-mix(in srgb, var(--fg) 58%, var(--bg));
   overflow-y: auto;
   overflow-x: hidden;
   touch-action: pan-y;
@@ -458,7 +462,7 @@ body {
   gap: 0.45em;
   width: 100%;
   /* The inset the tool bars use, so the words start in the same column. */
-  padding: 0 0 0 0.8em;
+  padding: 0 0 0 var(--inset);
   font: inherit;
   color: inherit;
   text-align: left;
@@ -475,16 +479,19 @@ body {
   animation: pulse 1.6s ease-in-out infinite;
 }
 
-/* The numbers close the row on the right, and they are read, not glanced at:
-   both of them in the bright value the tool bars give a duration. */
+/* The numbers close the row on the right, in the tool bars' own voice: the
+   duration bright, the count dim. */
 .think-status {
   display: inline-flex;
   gap: 0.6em;
   margin-left: auto;
-  /* The same inset the tool bars give their own numbers, so the columns line up. */
-  padding-right: 0.8em;
-  color: var(--fg);
+  padding-right: var(--inset);
+  color: var(--meta);
   white-space: nowrap;
+}
+
+.think-status .dur {
+  color: var(--fg);
 }
 
 .think-h:hover .name {
@@ -503,7 +510,7 @@ body {
 .tool {
   --hue: var(--syn-grey);
   margin: 0;
-  padding: 0.4em 0.8em 0.5em;
+  padding: 0.4em var(--inset) 0.5em;
   /* One brightness for every call: the hue says which tool it was, the text
      says what it is doing. A running bar is not louder than a finished one. */
   background: color-mix(in srgb, var(--hue) 30%, var(--bg));
@@ -579,7 +586,7 @@ button.tool-h .tool-status {
   margin-left: auto;
   display: inline-flex;
   gap: 0.6em;
-  color: color-mix(in srgb, var(--fg) 58%, var(--bg));
+  color: var(--meta);
   white-space: nowrap;
 }
 
@@ -596,15 +603,18 @@ button.tool-h .tool-status {
 
 /* The meta line closes every tool box, on the left: running, duration, size. */
 .tool:not(.open) {
-  padding: 0.28em 0.8em;
+  padding: 0.28em var(--inset);
 }
 
 .tool .dur {
   color: var(--fg);
 }
 
-.tool.running .dur {
+/* A running call is a pulsing name, exactly like a live thinking row, and it
+   starts at the bright half of the breath so the first frame already reads. */
+.tool.running .tool-h .name {
   animation: pulse 1.6s ease-in-out infinite;
+  animation-delay: -0.8s;
 }
 
 .tool-o {

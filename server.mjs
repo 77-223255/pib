@@ -156,8 +156,6 @@ function broadcast(payload) {
 
 let streaming = false;
 let piDead = false;
-let lastModel = null;
-let lastThinking = null;
 
 const piArgs = ["--mode", "rpc"];
 if (process.env.PIB_MODEL) piArgs.push("--model", process.env.PIB_MODEL);
@@ -389,8 +387,6 @@ async function stateForClient() {
   return {
     model: st.data.model || null,
     thinkingLevel: st.data.thinkingLevel || null,
-    isStreaming: Boolean(st.data.isStreaming),
-    sessionId: st.data.sessionId || null,
   };
 }
 
@@ -473,12 +469,8 @@ async function handleSessions(req, res) {
 }
 
 async function handleSwitchSessions(req, res) {
-  let body;
-  try {
-    body = await readBody(req);
-  } catch (e) {
-    return json(res, 400, { ok: false, error: String(e.message || e) });
-  }
+  const body = await readJson(req, res);
+  if (!body) return;
   return withSessionLock(async () => {
     const file = String(body.path || "");
     if (!isSessionPath(file)) return json(res, 400, { ok: false, error: "invalid session path" });
@@ -512,12 +504,8 @@ async function handleNewSession(req, res) {
 }
 
 async function handleDeleteSession(req, res) {
-  let body;
-  try {
-    body = await readBody(req);
-  } catch (e) {
-    return json(res, 400, { ok: false, error: String(e.message || e) });
-  }
+  const body = await readJson(req, res);
+  if (!body) return;
   const file = String(body.path || "");
   if (!isSessionPath(file)) return json(res, 400, { ok: false, error: "invalid session path" });
   return withSessionLock(async () => {
@@ -546,12 +534,8 @@ async function handleDeleteSession(req, res) {
 const LOCAL_COMMANDS = new Set(["compact", "name", "thinking", "model", "session", "clone", "export"]);
 
 async function handleCommand(req, res) {
-  let body;
-  try {
-    body = await readBody(req);
-  } catch (e) {
-    return json(res, 400, { ok: false, error: String(e.message || e) });
-  }
+  const body = await readJson(req, res);
+  if (!body) return;
   const text = String(body.text || "").trim();
   const match = /^\/([a-z]+)(?:\s+([\s\S]*))?$/.exec(text);
   if (!match) return json(res, 400, { ok: false, error: "not a command" });
@@ -734,13 +718,7 @@ const MIME = {
   ".map": "application/json",
 };
 
-const MEDIA_TYPES = {
-  ".png": "image/png",
-  ".jpg": "image/jpeg",
-  ".jpeg": "image/jpeg",
-  ".gif": "image/gif",
-  ".webp": "image/webp",
-};
+const MEDIA_EXTS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp"]);
 const MEDIA_ROOTS = [homedir(), "/tmp"].map((root) => path.resolve(root));
 
 // Serve a local image referenced from a reply, so `![alt](/path/to.png)`
@@ -755,8 +733,9 @@ async function serveMedia(res, url) {
     return false;
   }
   if (!MEDIA_ROOTS.some((root) => file === root || file.startsWith(root + path.sep))) return false;
-  const type = MEDIA_TYPES[path.extname(file).toLowerCase()];
-  if (!type) return false;
+  const ext = path.extname(file).toLowerCase();
+  if (!MEDIA_EXTS.has(ext)) return false;
+  const type = MIME[ext];
   try {
     const st = await stat(file);
     if (!st.isFile() || st.size > 24 * 1024 * 1024) return false;
@@ -859,6 +838,17 @@ function injectTheme(html) {
 
 const BODY_LIMIT = 48 * 1024 * 1024;
 
+// Reads a JSON object body, or answers 400 itself and returns null.
+async function readJson(req, res) {
+  try {
+    const body = await readBody(req);
+    return body && typeof body === "object" && !Array.isArray(body) ? body : {};
+  } catch (e) {
+    json(res, 400, { ok: false, error: String(e.message || e) });
+    return null;
+  }
+}
+
 function readBody(req) {
   return new Promise((resolve, reject) => {
     let size = 0;
@@ -890,12 +880,8 @@ function readBody(req) {
 }
 
 async function handleSend(req, res) {
-  let body;
-  try {
-    body = await readBody(req);
-  } catch (e) {
-    return json(res, 400, { ok: false, error: String(e.message || e) });
-  }
+  const body = await readJson(req, res);
+  if (!body) return;
   const message = typeof body.text === "string" ? body.text.trim() : "";
   const images = (Array.isArray(body.images) ? body.images : [])
     .filter((img) => img && typeof img.data === "string" && /^image\/[a-z0-9.+-]+$/i.test(img.mimeType || ""))
@@ -911,7 +897,6 @@ async function handleSend(req, res) {
     return json(res, 200, {
       ok: true,
       disposition: result.data?.disposition,
-      steer: Boolean(command.streamingBehavior),
     });
   } catch (e) {
     return json(res, 500, { ok: false, error: String(e.message || e) });
@@ -944,8 +929,6 @@ async function bootstrap(client) {
     const state = await rpc({ type: "get_state" });
     const s = state.success ? state.data : {};
     if (s.sessionId) currentSessionId = s.sessionId;
-    if (s.model) lastModel = s.model;
-    if (s.thinkingLevel) lastThinking = s.thinkingLevel;
     let sessionDir = CWD;
     if (s.sessionFile) {
       try {
@@ -985,7 +968,6 @@ async function bootstrap(client) {
         thinkingLevel: s.thinkingLevel || null,
         isStreaming: streaming,
         sessionId: s.sessionId || null,
-        pendingMessageCount: s.pendingMessageCount || 0,
       },
       messages: kept,
       omitted: all.length - kept.length,
@@ -1016,6 +998,10 @@ async function route(req, res) {
   const url = parseUrl(req.url);
   if (!url) return json(res, 400, { ok: false, error: "bad request url" });
   if (!hostAllowed(req)) return json(res, 403, { ok: false, error: "host not allowed" });
+  // Every write comes from the page, and the page sends its Origin.
+  if (req.method === "POST" && !sameOrigin(req)) {
+    return json(res, 403, { ok: false, error: "origin not allowed" });
+  }
   let pathname;
   try {
     pathname = decodeURIComponent(url.pathname);
@@ -1085,17 +1071,14 @@ async function route(req, res) {
   }
 
   if (req.method === "POST" && url.pathname === "/api/session/new") {
-    if (!sameOrigin(req)) return json(res, 403, { ok: false, error: "origin not allowed" });
     return handleNewSession(req, res);
   }
 
   if (req.method === "POST" && url.pathname === "/api/session/switch") {
-    if (!sameOrigin(req)) return json(res, 403, { ok: false, error: "origin not allowed" });
     return handleSwitchSessions(req, res);
   }
 
   if (req.method === "POST" && url.pathname === "/api/session/delete") {
-    if (!sameOrigin(req)) return json(res, 403, { ok: false, error: "origin not allowed" });
     return handleDeleteSession(req, res);
   }
 
@@ -1155,22 +1138,18 @@ async function route(req, res) {
   }
 
   if (req.method === "POST" && url.pathname === "/api/command") {
-    if (!sameOrigin(req)) return json(res, 403, { ok: false, error: "origin not allowed" });
     return handleCommand(req, res);
   }
 
   if (req.method === "POST" && url.pathname === "/api/send") {
-    if (!sameOrigin(req)) return json(res, 403, { ok: false, error: "origin not allowed" });
     return handleSend(req, res);
   }
 
   if (req.method === "POST" && url.pathname === "/api/stop") {
-    if (!sameOrigin(req)) return json(res, 403, { ok: false, error: "origin not allowed" });
     return handleStop(req, res);
   }
 
   if (req.method === "POST" && url.pathname === "/api/quit") {
-    if (!sameOrigin(req)) return json(res, 403, { ok: false, error: "origin not allowed" });
     json(res, 200, { ok: true });
     setTimeout(() => shutdown(0), 150);
     return;

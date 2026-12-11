@@ -45,7 +45,7 @@ self.addEventListener("fetch", (event) => {
     (async () => {
       try {
         const res = await fetch(req);
-        if (res && res.ok && !url.pathname.startsWith("/api/media")) {
+        if (res.ok) {
           const cache = await caches.open(CACHE);
           cache.put(req, res.clone());
         }

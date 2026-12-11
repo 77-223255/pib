@@ -173,15 +173,3 @@ full-output file. Images and errors from tool results are shown in the same bloc
   per-character marquee. Idle, it is plain grey again.
 - Binds `127.0.0.1` only and checks the `Origin` header on POST. Optional environment:
   `PIB_PORT`, `PIB_MODEL`, `PIB_PROVIDER`, `PIB_NO_OPEN`.
-
-## Tests
-
-`test/protocol.tear.ts` drives the real server — with `test/fake-pi.mjs` standing
-in for pi — through orders of connect, send and reconnect, and checks the one
-rule that kept breaking: a prompt appears in the transcript exactly once.
-
-```sh
-npm run test:tear      # needs bun on PATH; tear runs model tests under it
-```
-
-Failures come with a minimal sequence and a `tpbt1_…` token that replays them.

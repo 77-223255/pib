@@ -19,6 +19,25 @@
   box-sizing: border-box;
 }
 
+[hidden] {
+  display: none !important;
+}
+
+#log,
+#attachments,
+#tags,
+#slash-list,
+#picker-list,
+#resume-list,
+.queued,
+.tool-o,
+.tool-code,
+.diff,
+.md table {
+  scrollbar-width: thin;
+  scrollbar-color: var(--sel) transparent;
+}
+
 html,
 body {
   height: 100%;
@@ -61,8 +80,6 @@ body {
   overflow-x: hidden;
   /* Standalone, a pull past the top would reload the page and drop the stream. */
   overscroll-behavior-y: contain;
-  scrollbar-width: thin;
-  scrollbar-color: var(--sel) transparent;
 }
 
 #transcript {
@@ -325,13 +342,9 @@ body {
   max-height: 60vh;
 }
 
-.katex {
-  font-size: 1.07em;
-}
-
+/* katex.min.css loads after this file and sets the size and margin; only the
+   scrolling is ours. */
 .katex-display {
-  margin: 0.7em 0;
-  padding: 0.15em 0;
   overflow-x: auto;
   overflow-y: hidden;
 }
@@ -353,8 +366,6 @@ body {
   font-size: 0.95em;
   max-height: 14em;
   overflow-y: auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--sel) transparent;
 }
 
 .queued-h {
@@ -533,8 +544,6 @@ button.tool-h .tool-status {
   overflow-wrap: anywhere;
   max-height: 28em;
   overflow-y: auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--sel) transparent;
 }
 
 .tool-warn {
@@ -554,8 +563,6 @@ button.tool-h .tool-status {
   color: var(--syn-text);
   max-height: 28em;
   overflow: auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--sel) transparent;
   font-size: 0.9em;
   line-height: 1.5;
   white-space: pre;
@@ -576,8 +583,6 @@ button.tool-h .tool-status {
   color: var(--dim);
   max-height: 30em;
   overflow: auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--sel) transparent;
   font-size: 0.9em;
   line-height: 1.5;
   white-space: pre;
@@ -676,12 +681,6 @@ button.tool-h .tool-status {
 
 #status-right .provider {
   font-weight: 600;
-}
-
-#status-right .status-provider {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 7px;
 }
 
 .status-cwd {
@@ -822,12 +821,6 @@ button.tool-h .tool-status {
   max-height: min(32vh, 340px);
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: var(--sel) transparent;
-}
-
-#attachments[hidden] {
-  display: none;
 }
 
 .attach-img {
@@ -847,12 +840,6 @@ button.tool-h .tool-status {
   margin-top: 4px;
   max-height: 5.1em;
   overflow-y: auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--sel) transparent;
-}
-
-#tags[hidden] {
-  display: none;
 }
 
 .tag {
@@ -921,10 +908,6 @@ button.tool-h .tool-status {
 }
 
 /* inline-flex above would otherwise beat the hidden attribute */
-#stop[hidden] {
-  display: none;
-}
-
 
 #stop:hover {
   color: var(--red);
@@ -975,10 +958,6 @@ button.tool-h .tool-status {
   cursor: pointer;
 }
 
-#jump[hidden] {
-  display: none;
-}
-
 #jump:hover {
   background: var(--sel);
 }
@@ -996,12 +975,6 @@ button.tool-h .tool-status {
   justify-content: center;
   padding: 0 var(--pad) 8px;
   pointer-events: none;
-}
-
-#slash[hidden],
-#picker[hidden],
-#resume[hidden] {
-  display: none;
 }
 
 #slash-panel,
@@ -1026,8 +999,6 @@ button.tool-h .tool-status {
 #resume-list {
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: var(--sel) transparent;
 }
 
 .slash-row {
@@ -1136,10 +1107,6 @@ button.tool-h .tool-status {
   font-size: 0.69rem;
 }
 
-#picker-msg[hidden] {
-  display: none;
-}
-
 /* ----- /resume ----- */
 
 .resume-row .when {
@@ -1227,10 +1194,6 @@ button.tool-h .tool-status {
   border-top: 1px solid var(--sel);
   color: var(--red);
   font-size: 0.69rem;
-}
-
-#resume-msg[hidden] {
-  display: none;
 }
 
 /* Narrow screens: tok/s stays visible, but both readouts lose their baggage —
@@ -1334,7 +1297,6 @@ button.tool-h .tool-status {
 }
 
 .hljs-type,
-.hljs-class .hljs-title,
 .hljs-title.class_ {
   color: var(--syn-yellow);
 }

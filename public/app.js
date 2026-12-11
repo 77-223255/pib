@@ -52,19 +52,20 @@
   const P = { open: false, kind: null, all: [], items: [], query: "", index: 0, loading: false, error: "" };
 
   const PIB_COMMANDS = [
-    { name: "/new", description: "new conversation", source: "pib" },
-    { name: "/resume", description: "switch conversation", source: "pib" },
-    { name: "/compact", description: "compact context (optional instructions)", source: "pib" },
-    { name: "/name", description: "show or set session name", source: "pib" },
-    { name: "/session", description: "session stats", source: "pib" },
-    { name: "/thinking", description: "show or set thinking level", source: "pib" },
-    { name: "/model", description: "show or set model (provider/id)", source: "pib" },
-    { name: "/clone", description: "duplicate this session", source: "pib" },
-    { name: "/copy", description: "copy the last reply", source: "pib" },
-    { name: "/add", description: "attach images", source: "pib" },
-    { name: "/export", description: "export session as HTML [path]", source: "pib" },
-    { name: "/quit", description: "stop the pib server", source: "pib" },
-  ];
+    "/new",
+    "/resume",
+    "/compact",
+    "/name",
+    "/session",
+    "/thinking",
+    "/model",
+    "/clone",
+    "/copy",
+    "/add",
+    "/export",
+    "/quit",
+  ].map((name) => ({ name }));
+
   const LOCAL_COMMANDS = new Set(["/compact", "/name", "/session", "/thinking", "/model", "/clone", "/export"]);
 
   // ------------------------------------------------------------ text utils
@@ -1043,13 +1044,8 @@
     };
     for (const [k, v] of Object.entries(map)) if (hex(v)) root.setProperty(k, v);
     if (t.mono) root.setProperty("--mono", t.mono);
-    let meta = document.querySelector('meta[name="theme-color"]');
-    if (!meta) {
-      meta = document.createElement("meta");
-      meta.name = "theme-color";
-      document.head.appendChild(meta);
-    }
-    meta.content = t.bg;
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.content = t.bg;
     const icon = document.querySelector('link[rel="icon"]');
     if (icon) icon.href = `/favicon.svg?v=${encodeURIComponent(t.bg + t.accent)}`;
     updateStatus();
@@ -1117,8 +1113,7 @@
       commandsPromise = (async () => {
         C.all = [...PIB_COMMANDS];
         try {
-          const res = await fetch("/api/commands");
-          const data = await res.json();
+          const data = await get("/api/commands");
           if (data.ok) {
             const seen = new Set(C.all.map((c) => c.name));
             for (const c of data.commands || []) {
@@ -1128,7 +1123,7 @@
               const name = "/" + c.name;
               if (seen.has(name)) continue;
               seen.add(name);
-              C.all.push({ name, description: c.description || "", source: c.source || "" });
+              C.all.push({ name });
             }
           }
         } catch {}
@@ -1174,14 +1169,25 @@
     });
   }
 
+  // The three panels share the same gestures: tap a row, step a highlight.
+  function tapRow(list, state, event, selector) {
+    const row = event.target.closest(selector);
+    if (!row || row.classList.contains("empty")) return -1;
+    const index = Array.prototype.indexOf.call(list.children, row);
+    if (index < 0 || index >= state.items.length) return -1;
+    state.index = index;
+    return index;
+  }
+
+  function moveIn(state, delta, render) {
+    if (!state.items.length) return;
+    state.index = Math.max(0, Math.min(state.items.length - 1, state.index + delta));
+    render();
+  }
+
   // Typing is still the fast path, but a phone can also just tap the command.
   slashList.addEventListener("click", (event) => {
-    const row = event.target.closest(".slash-row");
-    if (!row) return;
-    const index = Array.prototype.indexOf.call(slashList.children, row);
-    if (index < 0 || index >= C.items.length) return;
-    C.index = index;
-    runSlash();
+    if (tapRow(slashList, C, event, ".slash-row") >= 0) runSlash();
   });
 
   function closeSlash() {
@@ -1218,10 +1224,9 @@
   }
 
   function moveSlash(delta) {
-    if (!C.items.length) return;
-    C.index = Math.max(0, Math.min(C.items.length - 1, C.index + delta));
-    renderSlash();
+    moveIn(C, delta, renderSlash);
   }
+
 
   function runSlash() {
     const item = C.items[C.index];
@@ -1401,7 +1406,14 @@
     renderQueued();
   }
 
-  // The six POSTs below differ only in what they do with the answer.
+  async function get(url) {
+    const res = await fetch(url);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.error || res.statusText);
+    return data;
+  }
+
+  // The POSTs below differ only in what they do with the answer.
   async function post(url, body) {
     const res = await fetch(url, {
       method: "POST",
@@ -1530,9 +1542,7 @@
     input.blur();
     renderPicker();
     try {
-      const res = await fetch(kind === "model" ? "/api/models" : "/api/thinking");
-      const data = await res.json();
-      if (!res.ok || !data.ok) throw new Error(data.error || res.statusText);
+      const data = await get(kind === "model" ? "/api/models" : "/api/thinking");
       if (kind === "model") {
         P.all = (data.models || []).map((m) => ({
           provider: m.provider,
@@ -1614,20 +1624,14 @@
   }
 
   function movePicker(delta) {
-    if (!P.items.length) return;
-    P.index = Math.max(0, Math.min(P.items.length - 1, P.index + delta));
     P.error = "";
-    renderPicker();
+    moveIn(P, delta, renderPicker);
   }
+
 
   // A phone has no arrow keys: the rows themselves are the controls.
   pickerList.addEventListener("click", (event) => {
-    const row = event.target.closest(".pick-row");
-    if (!row || row.classList.contains("empty")) return;
-    const index = Array.prototype.indexOf.call(pickerList.children, row);
-    if (index < 0 || index >= P.items.length) return;
-    P.index = index;
-    choosePicker();
+    if (tapRow(pickerList, P, event, ".pick-row") >= 0) choosePicker();
   });
 
   pickerSearch.addEventListener("input", () => {
@@ -1720,9 +1724,7 @@
     input.blur();
     renderResume();
     try {
-      const res = await fetch("/api/sessions");
-      const data = await res.json();
-      if (!res.ok || !data.ok) throw new Error(data.error || res.statusText);
+      const data = await get("/api/sessions");
       R.all = data.sessions || [];
       applyResumeFilter();
     } catch (err) {
@@ -1742,25 +1744,17 @@
 
   // Tap a row to switch; tap its x to delete (twice, like Ctrl+D then Enter).
   resumeList.addEventListener("click", (event) => {
-    const row = event.target.closest(".resume-row");
-    if (!row || row.classList.contains("empty")) return;
-    const index = Array.prototype.indexOf.call(resumeList.children, row);
-    if (index < 0 || index >= R.items.length) return;
-    R.index = index;
-    if (event.target.closest(".resume-del")) {
-      deleteResume();
-      return;
-    }
-    chooseResume();
+    if (tapRow(resumeList, R, event, ".resume-row") < 0) return;
+    if (event.target.closest(".resume-del")) deleteResume();
+    else chooseResume();
   });
 
   function moveResume(delta) {
-    if (!R.items.length) return;
-    R.index = Math.max(0, Math.min(R.items.length - 1, R.index + delta));
     R.pendingDelete = null;
     R.error = "";
-    renderResume();
+    moveIn(R, delta, renderResume);
   }
+
 
   async function chooseResume() {
     const item = R.items[R.index];
@@ -2316,15 +2310,11 @@
     input.focus({ preventScroll: true });
   });
 
-  // Installed as an app (Chrome on Android) the page keeps this worker; it does
-  // not cache anything, it only makes the app installable.
+  // Installable as an app, and its shell works offline; see public/sw.js.
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
 
-  // EventSource reconnects on its own but always at the same pace: in a tunnel
-  // that is a radio kept awake for nothing. Own the retry so it backs off, and
-  // say on the status line when the link is down.
-  // One connection, and the browser owns the retry: the server says `retry:
-  // 1000` and EventSource reconnects on its own.
+  // One connection; the browser owns the retry: the server says `retry: 1000`
+  // and EventSource reconnects on its own.
   const source = new EventSource("/api/events");
   source.onmessage = (event) => {
     let rec;

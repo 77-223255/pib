@@ -13,8 +13,6 @@
   const fileInput = $("file");
   const jumpBtn = $("jump");
   const attachmentsEl = $("attachments");
-  const caretEl = $("caret");
-  const mirrorEl = $("mirror");
   const tagsEl = $("tags");
   const statusLeft = $("status-left");
   const statusRight = $("status-right");
@@ -1011,58 +1009,11 @@
 
   // ------------------------------------------------------------ send / stop
 
-  // The drawn caret cannot follow an IME composition: it tracks the committed
-  // text while the composing characters sit in front of it. While a composition
-  // is open the native caret takes over; everywhere else the rainbow one draws.
-  let composing = false;
-
-  input.addEventListener("compositionstart", () => {
-    composing = true;
-    input.classList.add("composing");
-    updateCaret();
-  });
-  input.addEventListener("compositionend", () => {
-    composing = false;
-    input.classList.remove("composing");
-    // The committed text arrives with the input event that follows; measure
-    // after it, or the caret is placed where the composing text was.
-    requestAnimationFrame(updateCaret);
-  });
-
-  function updateCaret() {
-    const focused = document.activeElement === input;
-    const collapsed = input.selectionStart === input.selectionEnd;
-    if (composing || !focused || !collapsed || R.open || P.open || C.open) {
-      caretEl.style.display = "none";
-      return;
-    }
-    const before = input.value.slice(0, input.selectionStart);
-    // The prompt now has a button on its left, so the mirror (and the caret
-    // drawn from it) starts where the textarea does, not where the row does.
-    mirrorEl.style.left = input.offsetLeft + "px";
-    mirrorEl.style.top = input.offsetTop + "px";
-    mirrorEl.style.width = input.clientWidth + "px";
-    mirrorEl.textContent = "";
-    if (before) mirrorEl.appendChild(document.createTextNode(before));
-    const marker = document.createElement("span");
-    marker.textContent = "\u200b";
-    mirrorEl.appendChild(marker);
-    const mr = mirrorEl.getBoundingClientRect();
-    const cr = marker.getBoundingClientRect();
-    const line = parseFloat(getComputedStyle(input).lineHeight) || 22;
-    const h = Math.round(line * 0.78);
-    caretEl.style.height = h + "px";
-    caretEl.style.left = Math.round(cr.left - mr.left + input.offsetLeft) + "px";
-    caretEl.style.top = Math.round(cr.top - mr.top - input.scrollTop + (line - h) / 2) + "px";
-    caretEl.style.display = "block";
-  }
-
   function grow() {
     input.style.height = "auto";
     const line = parseFloat(getComputedStyle(input).lineHeight) || 22;
     const maxLines = Math.max(2, Math.min(5, Math.floor((window.innerHeight * 0.35) / line)));
     input.style.height = Math.min(input.scrollHeight, line * maxLines) + "px";
-    updateCaret();
     syncSend();
   }
 
@@ -1096,7 +1047,6 @@
     S.images.push({ mimeType: m[1], data: m[2], url });
     renderAttachments();
     input.focus({ preventScroll: true });
-    updateCaret();
   }
 
   function renderTags() {
@@ -1270,7 +1220,6 @@
     renderTags();
     renderAttachments();
     grow();
-    updateCaret();
 
     // While the agent runs, a new prompt is queued by pi. Keep it out of the
     // transcript (it is not part of the conversation yet) and pin it below the
@@ -1297,7 +1246,6 @@
       renderTags();
       renderAttachments();
       grow();
-      updateCaret();
     };
     const drop = () => {
       if (queued) {
@@ -1412,7 +1360,6 @@
     input.value = [queued, input.value].filter((t) => t && t.trim()).join("\n\n");
     grow();
     input.focus({ preventScroll: true });
-    updateCaret();
   }
 
   async function newSession() {
@@ -2162,18 +2109,6 @@
     }
   });
 
-  input.addEventListener("focus", () => {
-    updateCaret();
-  });
-  input.addEventListener("blur", () => {
-    updateCaret();
-  });
-  input.addEventListener("scroll", updateCaret, { passive: true });
-  input.addEventListener("select", updateCaret);
-  document.addEventListener("selectionchange", updateCaret);
-
-  document.addEventListener("click", () => setTimeout(updateCaret, 0));
-  document.addEventListener("keyup", updateCaret);
   stopBtn.addEventListener("click", stop);
   // A phone has no drop target: the picker is the only way to reach the camera
   // or the gallery from here.
@@ -2334,5 +2269,4 @@
   grow();
   updateStatus();
   input.focus();
-  updateCaret();
 })();

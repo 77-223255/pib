@@ -38,8 +38,6 @@ screen match the desktop. On a phone, open the tailnet URL in Chrome and use *Ad
 `public/sw.js` exists only so the page stays installable; it caches nothing, because pib serves
 every asset with `cache-control: no-store` and the transcript arrives over SSE. The manifest's
 colors are fixed rather than taken from the desktop theme: the splash screen belongs to the app.
-The rainbow caret draws on a phone too, and hands over to the native caret only while an IME
-composition is open, where a drawn one would drift behind the composing characters.
 
 On a phone the viewport is told to resize with the keyboard (`interactive-widget=resizes-content`),
 so the composer rides above it instead of disappearing underneath, and the prompt field grows to

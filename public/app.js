@@ -43,7 +43,6 @@
     contextTokens: 0,
     rate: 0,
     turn: null,
-    pendingUsers: [],
     pending: [],
     blocks: [],
     images: [],
@@ -1281,20 +1280,15 @@
     // While the agent runs, a new prompt is queued by pi. Keep it out of the
     // transcript (it is not part of the conversation yet) and pin it below the
     // streaming answer until pi delivers it.
+    // One entry per prompt in flight: `shown` means its bubble is already in
+    // the transcript, `awaiting` means it is still in pi's queue.
     const isQueued = S.streaming && !S.dead;
-    let queued = null;
-    let optimistic = null;
-    if (isQueued) {
-      queued = { text, images: images.map((img) => img.url), awaiting: true };
-      S.pending.push(queued);
-      renderQueued();
-      updateStatus();
-      pinBottom();
-    } else {
-      optimistic = push({ role: "user", text, images: images.map((img) => img.url) });
-      S.pendingUsers.push(optimistic);
-      pinBottom();
-    }
+    const entry = { text, images: images.map((img) => img.url), shown: !isQueued, awaiting: isQueued };
+    S.pending.push(entry);
+    const bubble = isQueued ? null : push({ role: "user", text, images: entry.images });
+    renderQueued();
+    updateStatus();
+    pinBottom();
     const restoreComposer = () => {
       input.value = typed;
       S.blocks = blocks.slice();
@@ -1304,16 +1298,11 @@
       grow();
     };
     const drop = () => {
-      if (queued) {
-        const i = S.pending.indexOf(queued);
-        if (i >= 0) S.pending.splice(i, 1);
-        renderQueued();
-        updateStatus();
-        return;
-      }
-      const i = S.pendingUsers.indexOf(optimistic);
-      if (i >= 0) S.pendingUsers.splice(i, 1);
-      removeMessage(optimistic);
+      const i = S.pending.indexOf(entry);
+      if (i >= 0) S.pending.splice(i, 1);
+      if (bubble) removeMessage(bubble);
+      renderQueued();
+      updateStatus();
     };
     try {
       const res = await fetch("/api/send", {
@@ -1329,8 +1318,8 @@
       } else if (data.disposition === "handled") {
         // Extension commands never emit a user message; do not leave this queued.
         drop();
-      } else if (queued) {
-        queued.awaiting = false;
+      } else if (isQueued) {
+        entry.awaiting = false;
       }
     } catch (err) {
       drop();
@@ -1348,6 +1337,7 @@
       return;
     }
     queuedEl.innerHTML = S.pending
+      .filter((q) => !q.shown)
       .map(
         (q) =>
           `<div class="queued">` +
@@ -1379,7 +1369,7 @@
     for (const text of texts) {
       const i = pool.findIndex((q) => q.text === text);
       if (i >= 0) next.push(pool.splice(i, 1)[0]);
-      else if (!recentlyDelivered(text)) next.push({ text, images: [], awaiting: false });
+      else if (!recentlyDelivered(text)) next.push({ text, images: [], shown: false, awaiting: false });
     }
     for (const q of pool) if (q.awaiting) next.push(q);
     S.pending = next;
@@ -1902,22 +1892,20 @@
       if (idx >= 0) {
         const delivered = S.pending.splice(idx, 1)[0];
         renderQueued();
-        // We may already show this prompt: the server and the page can disagree
-        // about whether a run is in progress, so a steer can come back as a
-        // delivery. One message, one bubble.
-        const oi = S.pendingUsers.findIndex((m) => m.text === text);
-        if (oi >= 0) {
-          S.pendingUsers.splice(oi, 1);
-          updateStatus();
-          return;
-        }
-        push({ role: "user", text, images: images.length ? images : delivered.images });
         updateStatus();
+        // Already drawn as an optimistic bubble, or waiting in the queue strip.
+        if (delivered.shown) return;
+        push({ role: "user", text, images: images.length ? images : delivered.images });
         return;
       }
       // Slash commands and templates are expanded by pi: the event text differs
-      // from what was typed. Keep the echoed prompt, matched in send order.
-      if (S.pendingUsers.shift()) return;
+      // from what was typed, so take the oldest bubble that is already drawn.
+      const shownAt = S.pending.findIndex((q) => q.shown);
+      if (shownAt >= 0) {
+        S.pending.splice(shownAt, 1);
+        updateStatus();
+        return;
+      }
       // A reconnect can clear the optimistic queue while its message is already
       // on screen; the tail is then the same prompt, drawn once.
       const tail = S.messages[S.messages.length - 1];
@@ -2100,7 +2088,6 @@
         S.phase = "idle";
         S.turn = null;
         S.pending = [];
-        S.pendingUsers = [];
         renderQueued();
         const last = S.messages[S.messages.length - 1];
         if (last && last.role === "assistant") last.live = false;
@@ -2148,7 +2135,6 @@
         S.streaming = false;
         S.phase = "idle";
         S.pending = [];
-        S.pendingUsers = [];
         renderQueued();
         const last = S.messages[S.messages.length - 1];
         for (const m of S.messages) m.live = false;

@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="zh-CN" translate="no">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
+    />
+    <!-- Translation is pointless here: the transcript repaints as it streams, so
+         anything a translator injects is wiped on the next frame. Chromium honours
+         these hints at the root; Firefox only respects them below it, hence the
+         attribute on the body as well. -->
+    <meta name="google" content="notranslate" />
+    <meta name="color-scheme" content="dark" />
+    
+    <title>pib</title>
+    <meta name="theme-color" content="#121212" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/favicon.svg" />
+    <style>
+      /* THEME */
+    </style>
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/vendor/katex.min.css" />
+  </head>
+  <body translate="no">
+    <input id="file" type="file" accept="image/*" multiple hidden />
+    <button id="attach" type="button" title="attach images" aria-label="attach images">+</button>
+
+    <main id="log"><div class="wrap" id="transcript"></div><div class="wrap" id="queued" hidden></div></main>
+
+    <footer id="composer">
+      <button id="jump" type="button" hidden aria-label="jump to latest">↓</button>
+      <div id="picker" hidden>
+        <div id="picker-panel">
+          <div id="picker-search-wrap" hidden>
+            <input id="picker-search" type="text" placeholder="search" spellcheck="false" autocomplete="off" />
+          </div>
+          <div id="picker-list"></div>
+          <div id="picker-msg" hidden></div>
+        </div>
+      </div>
+      <div id="slash" hidden>
+        <div id="slash-panel"><div id="slash-list"></div></div>
+      </div>
+      <div id="resume" hidden>
+        <div id="resume-panel">
+          <div id="resume-list"></div>
+          <div id="resume-msg" hidden></div>
+        </div>
+      </div>
+      <div id="status"><span id="status-left"></span><span id="status-right"></span></div>
+      <div class="wrap">
+        <div id="attachments" hidden></div>
+        <div id="tags" hidden></div>
+        <div id="prompt">
+          <textarea
+            id="input"
+            rows="1"
+            spellcheck="false"
+            autocomplete="off"
+            autocapitalize="off"
+            enterkeyhint="send"
+          ></textarea>
+          <button id="stop" type="button" title="stop (Esc)" hidden>■</button>
+          <button id="send" type="button" title="send (Enter)" aria-label="send" disabled>↑</button>
+        </div>
+      </div>
+    </footer>
+
+    <script>
+      class FakeES { constructor(u){ this.url=u; window.__es=this; } close(){} emit(o){ this.onmessage && this.onmessage({data:JSON.stringify(o)}); } }
+      window.EventSource = FakeES;
+      window.fetch = async () => ({ ok: true, status: 200, json: async () => ({ ok: true, disposition: "started" }) });
+      window.addEventListener("load", () => {
+        const theme = {"bg":"#121212","bgDeep":"#0d0d0d","bgRaised":"#1e1e1e","fg":"#bebebe","dim":"#8a8a8d","faint":"#555555","accent":"#e68e0d","sel":"#2a2a2a","red":"#d35f5f","green":"#ffc107","yellow":"#ffd75f","orange":"#ff9f43","cyan":"#6fc3df","blue":"#7aa2f7","magenta":"#d183e8","brown":"#a0715a"};
+        const E = (o) => window.__es.emit(o);
+        E({type:"hello", instance:"t", cwd:"/tmp", home:"/home/shienze", theme, dead:false, state:{}});
+        const input = document.getElementById("input");
+        const log = [];
+        const users = () => document.querySelectorAll(".user").length;
+        const strip = () => document.querySelectorAll(".queued").length;
+        const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+        (async () => {
+          // 1. idle: send -> one optimistic bubble, nothing queued
+          input.value = "first";
+          input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+          await sleep(150);
+          log.push("idle bubble=" + users() + " strip=" + strip());
+          E({type:"message_start", message:{role:"user", content:[{type:"text", text:"first"}]}});
+          await sleep(120);
+          log.push("afterEcho=" + users());
+          // 2. running: send -> queued strip, no bubble yet
+          E({type:"agent_start"});
+          E({type:"message_start", message:{role:"assistant", content:[{type:"text", text:""}]}});
+          input.value = "second";
+          input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+          await sleep(150);
+          log.push("running strip=" + strip() + " users=" + users());
+          // 3. pi delivers it -> bubble appears, strip empties
+          E({type:"message_start", message:{role:"user", content:[{type:"text", text:"second"}]}});
+          await sleep(120);
+          log.push("delivered strip=" + strip() + " users=" + users());
+          document.body.dataset.q = log.join(" | ");
+        })();
+      });
+    </script>
+    <script src="/vendor/marked.js"></script>
+    <script src="/vendor/katex.min.js"></script>
+    <script src="/vendor/highlight.min.js"></script>
+    <script src="/app.js"></script>
+  </body>
+</html>

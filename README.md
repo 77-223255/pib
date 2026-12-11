@@ -128,9 +128,9 @@ In menus: `↑`/`↓` move, `Enter` select, `Esc` close, `Tab` completes a slash
 
 ## Input
 
-Images can be pasted, dropped, or picked with the `+` next to the prompt (on a phone that is the
-system picker, and the only way to reach the camera or the gallery). They appear in the composer at
-their natural size, capped at
+Images can be pasted, dropped, or picked with the round `+` in the top right corner (on a phone that
+is the system picker, and the only way to reach the camera or the gallery). They appear in the
+composer at their natural size, capped at
 `min(28vh, 300px)`; the attachment area is capped at `min(32vh, 340px)` and scrolls, so many images
 cannot grow the composer without bound. The prompt stops growing at five lines and scrolls; a pasted
 block over 12 lines becomes a `▤ N lines` tag. Enter sends, Shift+Enter breaks the line, and the

@@ -913,9 +913,13 @@ async function handleStop(req, res) {
 
 async function bootstrap(client) {
   let events = [];
+  let epoch = eventSeq;
   try {
     const state = await rpc({ type: "get_state" });
     const messages = await rpc({ type: "get_messages" });
+    // Everything pi has said up to here is in the hello. Events that happened
+    // before this point would be drawn a second time on top of it.
+    epoch = eventSeq;
     if (client.closed) return;
     const all = (messages.success && messages.data?.messages) || [];
     // A session that has run all day is megabytes of history, and every page
@@ -974,9 +978,10 @@ async function bootstrap(client) {
     });
   }
   client.booting = false;
-  const replaySeq = events.reduce((max, e) => Math.max(max, e.seq || 0), 0);
   for (const payload of client.queue.splice(0)) {
-    if (!events.length || (payload.seq || 0) > replaySeq) client.send(payload);
+    if (payload.seq > epoch) {
+      client.send(payload);
+    }
   }
 }
 

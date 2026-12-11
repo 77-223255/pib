@@ -275,6 +275,9 @@
           details: r ? r.details : undefined,
           durationMs: r ? r.durationMs : undefined,
           isError: Boolean(r && r.isError),
+          // A tool call in the history without its result (an aborted turn,
+          // or a page loaded while the tool was still out) is not "done".
+          noResult: !r,
         });
       }
     }
@@ -641,7 +644,8 @@
     // the bar's own label every few frames.
     if (!b.running) {
       const lines = outputLines(b);
-      if (lines > 1) out += `<span class="lines">${lines}</span>`;
+      if (lines) out += `<span class="lines">${lines}</span>`;
+      if (!lines && b.noResult) out += `<span class="lines">no result</span>`;
     }
     return out;
   }
@@ -1836,7 +1840,12 @@
     if (d.error) S.messages.push({ role: "note", tone: "err", text: d.error });
     if (S.streaming) {
       const last = S.messages[S.messages.length - 1];
-      if (last && last.role === "assistant" && !last.stopReason) last.live = true;
+      if (last && last.role === "assistant" && !last.stopReason) {
+        last.live = true;
+        // The tool the turn is in the middle of is not "done" just because the
+        // page was loaded after it started: say it is still out.
+        for (const b of last.blocks || []) if (b.kind === "tool" && b.noResult) b.running = true;
+      }
     }
     renderAll();
     updateStatus();

@@ -727,13 +727,13 @@
     }
     const state = b.running ? " running" : b.isError ? " err" : " ok";
     const open = b.open === true;
-    // Folded, a call is one bar: the tool in its own hue, what it acted on, and
-    // the state that used to sit in the footer — all on the bar itself.
+    // Folded, a call is one bar and nothing else: the tool in its own hue and
+    // its state. What it acted on is a detail, and details live behind the tap.
     return (
       `<div class="tool${state}${open ? " open" : ""}" data-tool="${esc(name)}">` +
       `<button class="tool-h" type="button" data-i="${index}" aria-expanded="${open}">` +
       `<span class="name">${esc(name)}</span>` +
-      (target ? `<span class="args">${esc(target)}</span>` : "") +
+      (open && target ? `<span class="args">${esc(target)}</span>` : "") +
       `<span class="tool-status">${toolStatus(b)}</span>` +
       `</button>` +
       (open

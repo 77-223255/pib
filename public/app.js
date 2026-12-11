@@ -1024,7 +1024,9 @@
   input.addEventListener("compositionend", () => {
     composing = false;
     input.classList.remove("composing");
-    updateCaret();
+    // The committed text arrives with the input event that follows; measure
+    // after it, or the caret is placed where the composing text was.
+    requestAnimationFrame(updateCaret);
   });
 
   function updateCaret() {

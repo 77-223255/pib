@@ -817,8 +817,11 @@ body {
 }
 
 @media (pointer: coarse) {
-  #input {
-    /* Chrome on Android zooms the page when a field under 16px gets focus. */
+  /* Chrome on Android zooms the page when a field under 16px gets focus, and
+     the mirror has to render at exactly the same size or the caret it places
+     drifts further into the line with every character. */
+  #input,
+  #mirror {
     font-size: max(1em, 16px);
   }
 }

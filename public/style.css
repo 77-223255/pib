@@ -648,7 +648,8 @@ button.tool-h .tool-status {
   padding: 7px var(--pad) 0;
   font-size: 0.75rem;
   line-height: 1.5;
-  color: var(--faint);
+  /* --faint on this background is 2.5:1; the status line is read all day. */
+  color: var(--dim);
   letter-spacing: 0.02em;
 }
 

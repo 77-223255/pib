@@ -36,7 +36,7 @@
       <div id="picker" hidden>
         <div id="picker-panel">
           <div id="picker-search-wrap" hidden>
-            <input id="picker-search" type="text" placeholder="search" spellcheck="false" autocomplete="off" />
+            <input id="picker-search" type="text" placeholder="search" spellcheck="false" autocomplete="off" aria-label="search" />
           </div>
           <div id="picker-list"></div>
           <div id="picker-msg" hidden></div>
@@ -63,6 +63,7 @@
             autocomplete="off"
             autocapitalize="off"
             enterkeyhint="send"
+            aria-label="prompt"
           ></textarea>
           <button id="stop" type="button" title="stop (Esc)" hidden>■</button>
           <button id="send" type="button" title="send (Enter)" aria-label="send" disabled>↑</button>

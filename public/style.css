@@ -1060,6 +1060,13 @@ button.tool-h .tool-status {
 
 #slash-list,
 #picker-list,
+#resume-list {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--sel) transparent;
+}
+
 .slash-row {
   display: flex;
   gap: 12px;

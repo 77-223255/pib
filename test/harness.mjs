@@ -48,7 +48,7 @@ export async function startServer() {
 export class Client {
   constructor(base) {
     this.base = base;
-    this.view = { hello: 0, messages: [], userTexts: [], queued: 0, connected: false, omitted: 0 };
+    this.view = { hello: 0, messages: [], userTexts: [], replies: [], assistantStarts: 0, settled: 0, queued: 0, connected: false, omitted: 0 };
   }
 
   async connect() {
@@ -104,13 +104,22 @@ export class Client {
         this.view.omitted = rec.omitted || 0;
         this.view.messages = (rec.messages || []).map(textOf).filter(Boolean);
         this.view.userTexts = (rec.messages || []).filter((m) => m.role === "user").map(textOf);
+        this.view.replies = (rec.messages || []).filter((m) => m.role === "assistant").map(textOf);
+        this.view.assistantStarts = 0;
         this.view.queued = 0;
         break;
       case "message_start":
+        if (rec.message?.role === "assistant") this.view.assistantStarts += 1;
         if (rec.message?.role === "user") {
           this.view.messages.push(textOf(rec.message));
           this.view.userTexts.push(textOf(rec.message));
         }
+        break;
+      case "message_end":
+        if (rec.message?.role === "assistant") this.view.replies.push(textOf(rec.message));
+        break;
+      case "agent_settled":
+        this.view.settled += 1;
         break;
       case "queue_update":
         this.view.queued = (rec.steering || []).length + (rec.followUp || []).length;

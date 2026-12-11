@@ -27,10 +27,14 @@ async function open() {
       client.drop();
     },
     async send(text: string) {
-      const before = client.view.userTexts.length;
+      const before = client.view.settled;
+      const userBefore = client.view.userTexts.length;
       await send(server.base, text);
       if (client.view.connected) {
-        await client.waitFor(() => client.view.userTexts.length > before, 5000);
+        await client.waitFor(
+          () => client.view.settled > before && client.view.userTexts.length > userBefore,
+          5000,
+        );
       }
     },
     snap(): Snap {

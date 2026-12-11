@@ -71,14 +71,18 @@ function themeFrom(colors) {
   };
 }
 
-// ---------------------------------------------------------------- tool colours
+// ---------------------------------------------------------------- palette
 
-// Tool colours are the theme's, so a desktop theme change repaints the
-// transcript with it. Each tool asks for the colour that suits it; when two of
-// them land on the same hue — a palette that repeats, or one where `blue` is an
-// orange — the later tool steps around the wheel instead of wearing the same
-// colour. On a theme with eight distinct hues nothing moves at all.
-const TOOL_HUES = {
+// Every colour on the page is the theme's. A theme names eight colours, and a
+// packed palette repeats a hue — accent is often the same as blue, and a
+// monochrome theme can name red four times — so the roles are seated one at a
+// time at the nearest free hue the theme can give. A provider, a thinking
+// level, a tool and a syntax token then never wear the same colour by accident,
+// and the only colours on the page are turns of the theme's own.
+// Red is the error colour everywhere, so it is seated first and never moves.
+const ROLES = ["red", "blue", "green", "magenta", "orange", "cyan", "accent", "yellow"];
+
+const TOOLS = {
   read: "blue",
   write: "green",
   edit: "magenta",
@@ -88,9 +92,34 @@ const TOOL_HUES = {
   codemode: "yellow",
 };
 
-// Far enough apart that two bars never read as the same colour at 18% wash.
+// Token roles borrow the palette wholesale: a keyword and an edit are the same
+// family of colour, which is the point.
+const SYNTAX = {
+  text: "text",
+  subtext: "subtext",
+  overlay: "overlay",
+  red: "red",
+  green: "green",
+  yellow: "yellow",
+  blue: "blue",
+  mauve: "magenta",
+  teal: "cyan",
+  sky: "accent",
+  peach: "orange",
+  grey: "muted",
+};
+
+// A theme may pack its palette close — starship puts five of its eight colours
+// inside 45°, gruvbox puts orange and yellow 17° apart — so a role first steps
+// to another lightness of its own hue, which keeps the family, and only turns
+// the wheel once the levels are spent. Red is the error colour everywhere, so
+// it is seated first and never moves.
 const MIN_HUE_GAP = 24;
-const MIN_L_GAP = 0.06;
+const MIN_L_GAP = 0.07;
+const SEATS = [
+  ...([0, 0.07, -0.07, 0.14, -0.14, 0.21, -0.21].map((dl) => ({ dh: 0, dl }))),
+  ...([30, -30, 60, -60, 90, -90, 120, -120, 150, -150, 180].map((dh) => ({ dh, dl: 0 }))),
+];
 
 function hslOf(hex) {
   const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(hex || "").trim());
@@ -113,7 +142,7 @@ function hslOf(hex) {
 
 function hexOf({ h, s, l }) {
   const c = (1 - Math.abs(2 * l - 1)) * s;
-  const hp = ((h % 360) + 360) % 360 / 60;
+  const hp = ((((h % 360) + 360) % 360) / 60);
   const x = c * (1 - Math.abs((hp % 2) - 1));
   const [r, g, b] =
     hp < 1 ? [c, x, 0] : hp < 2 ? [x, c, 0] : hp < 3 ? [0, c, x] : hp < 4 ? [0, x, c] : hp < 5 ? [x, 0, c] : [c, 0, x];
@@ -127,36 +156,44 @@ const hueGap = (a, b) => {
   return d > 180 ? 360 - d : d;
 };
 
-// Where a tool sits when the theme has no fresh hue for it: the same hue, a
-// step lighter or darker, then around the wheel.
-const SEATS = [
-  ...([0, 0.08, -0.08, 0.16, -0.16].map((dl) => ({ dh: 0, dl }))),
-  ...([35, -35, 70, -70, 105, -105, 140, -140, 175].map((dh) => ({ dh, dl: 0 }))),
-];
+const rgbOf = (hex) => {
+  const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(hex || "").trim());
+  if (!m) return null;
+  const n = parseInt(m[1].length === 3 ? m[1].replace(/./g, (c) => c + c) : m[1], 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+};
 
-// Hues for the tools, and the grey that everything unlisted wears. The theme
-// picks the colours; this only guarantees that no two tools look the same.
-function toolColors(t) {
+// The tone between two colours the theme already ships: used for the text
+// tiers, which are a hierarchy of quiet and must not depend on what a theme
+// happens to call `light_foreground`.
+function mixHex(a, b, amount) {
+  const pa = rgbOf(a);
+  const pb = rgbOf(b);
+  if (!pa || !pb) return a;
+  const to = (i) => Math.round(pa[i] + (pb[i] - pa[i]) * amount).toString(16).padStart(2, "0");
+  return `#${to(0)}${to(1)}${to(2)}`;
+}
+
+function palette(t) {
   const light = t.mode === "light";
-  const accent = hslOf(t.accent) || { h: 35, s: 0.6, l: 0.5 };
-  // Kept legible on this page: some themes ship colours meant for a background
-  // they are not on, and a stepped/rotated seat has no author behind it.
-  const clampL = (l) => (light ? Math.min(Math.max(l, 0.26), 0.52) : Math.min(Math.max(l, 0.34), 0.74));
-  const red = hslOf(t.red);
-  const seats = red ? [{ h: red.h, l: clampL(red.l) }] : [];
+  // Some themes ship colours meant for a background they are not on, and a
+  // stepped or turned role has no author behind it: hold both in a band that
+  // stays legible over the page.
+  const clampL = (l) => (light ? Math.min(Math.max(l, 0.28), 0.56) : Math.min(Math.max(l, 0.4), 0.76));
+  const accent = hslOf(t.accent) || { h: 38, s: 0.6, l: 0.5 };
+  const seats = [];
   const out = {};
-  for (const [tool, name] of Object.entries(TOOL_HUES)) {
+  for (const name of ROLES) {
     const source = hslOf(t[name]) || accent;
-    // A grey has no hue to give: borrow the theme's accent rather than turning
-    // grey into a saturated red at hue 0.
+    // A grey has no hue to give: borrow the accent's rather than tinting grey
+    // at hue 0, which is red.
     const base = source.s < 0.15 ? { h: accent.h, s: accent.s, l: source.l } : source;
-    const s = Math.max(base.s, 0.3);
     let seat = null;
     for (const { dh, dl } of SEATS) {
       const h = (base.h + dh + 360) % 360;
       const l = clampL(base.l + dl);
-      // Enough apart to tell at a glance: a different hue, or the same hue at
-      // a lightness the bar above it does not already use.
+      // Far enough apart to read: another turn of the wheel, or the same hue at
+      // a level the colours above it do not already use.
       if (seats.every((o) => hueGap(o.h, h) >= MIN_HUE_GAP || Math.abs(o.l - l) >= MIN_L_GAP)) {
         seat = { h, l };
         break;
@@ -164,34 +201,27 @@ function toolColors(t) {
     }
     seat = seat || { h: base.h, l: clampL(base.l) };
     seats.push(seat);
-    out[tool] = hexOf({ h: seat.h, s, l: seat.l });
+    out[name] = hexOf({ h: seat.h, s: Math.max(base.s, 0.3), l: seat.l });
   }
-  out.other = t.dim;
+  // The text tiers are the page's own foreground, stepped toward its
+  // background: a hierarchy of quiet, not a colour.
+  out.text = t.fg;
+  out.subtext = mixHex(t.fg, t.bg, 0.3);
+  out.muted = mixHex(t.fg, t.bg, 0.45);
+  out.overlay = mixHex(t.fg, t.bg, 0.62);
   return out;
 }
 
-// ---------------------------------------------------------------- syntax
-
-// Code is the theme too: each token role borrows the theme colour of the same
-// name, so a theme change repaints a diff and a fence along with the page.
-const SYNTAX = {
-  text: "fg",
-  subtext: "dim",
-  overlay: "faint",
-  red: "red",
-  green: "green",
-  yellow: "yellow",
-  blue: "blue",
-  mauve: "magenta",
-  teal: "cyan",
-  sky: "accent",
-  peach: "orange",
-  grey: "dim",
-};
-
-function syntaxColors(t) {
+function toolColors(roles) {
   const out = {};
-  for (const [role, name] of Object.entries(SYNTAX)) out[role] = t[name] || t.fg;
+  for (const [tool, role] of Object.entries(TOOLS)) out[tool] = roles[role];
+  out.other = roles.muted;
+  return out;
+}
+
+function syntaxColors(roles) {
+  const out = {};
+  for (const [token, role] of Object.entries(SYNTAX)) out[token] = roles[role];
   return out;
 }
 
@@ -212,7 +242,10 @@ function readFontStack() {
 
 let mono = readFontStack();
 let theme = themeFrom(readColors());
-theme = { ...theme, syntax: syntaxColors(theme), tool: toolColors(theme), mono };
+{
+  const roles = palette(theme);
+  theme = { ...theme, syntax: syntaxColors(roles), tool: toolColors(roles), mono };
+}
 
 try {
   const stateDir = path.dirname(THEME_DIR);
@@ -221,8 +254,9 @@ try {
     clearTimeout(timer);
     timer = setTimeout(() => {
       const next = { ...themeFrom(readColors()), mono };
-      next.syntax = syntaxColors(next);
-      next.tool = toolColors(next);
+      const roles = palette(next);
+      next.syntax = syntaxColors(roles);
+      next.tool = toolColors(roles);
       if (JSON.stringify(next) !== JSON.stringify(theme)) {
         theme = next;
         broadcast({ type: "theme", theme });
@@ -976,7 +1010,9 @@ function serveManifest(res) {
 }
 
 function injectTheme(html) {
-  const vars = `:root{
+  // `html:root` so that the seated palette beats the fallbacks in style.css,
+  // which is loaded after this block.
+  const vars = `html:root{
   --bg:${theme.bg};--bg-deep:${theme.bgDeep};--bg-raised:${theme.bgRaised};
   --fg:${theme.fg};--dim:${theme.dim};--faint:${theme.faint};
   --accent:${theme.accent};--sel:${theme.sel};--red:${theme.red};--green:${theme.green};
@@ -986,7 +1022,7 @@ function injectTheme(html) {
   ${Object.entries(theme.syntax)
     .map(([k, v]) => `--syn-${k}:${v};`)
     .join("")}
-  --wash-mix:${theme.mode === "light" ? "26%" : "18%"};
+  --wash-mix:${theme.mode === "light" ? "30%" : "22%"};
   --mono:${theme.mono};
 }`;
   return html.replace("/* THEME */", vars);

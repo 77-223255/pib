@@ -1,9 +1,31 @@
 :root {
   --pad: 22px;
-  /* Every colour on the page comes from the theme: --bg, --fg, --accent, the
-     tool hues and the syntax palette are written by server.mjs into the head
-     (first paint) and by applyTheme() into :root (live), so nothing is fixed
-     here. */
+  /* The theme owns every colour on the page: server.mjs seats the tool hues and
+     the syntax palette and writes them into the head, applyTheme() keeps them
+     live. What is declared here is only what a page needs if it is served by a
+     server older than the stylesheet — each role borrows the theme variable of
+     the same name, so a stale process still paints instead of going grey. */
+  --syn-red: var(--red, #ea6962);
+  --syn-green: var(--green, #a9b665);
+  --syn-yellow: var(--yellow, #d8a657);
+  --syn-peach: var(--orange, #e78a4e);
+  --syn-blue: var(--blue, #7daea3);
+  --syn-mauve: var(--magenta, #d3869b);
+  --syn-teal: var(--cyan, #89b482);
+  --syn-sky: var(--accent, #7fb4ca);
+  --syn-grey: var(--dim, #928374);
+  --syn-text: var(--fg, #d4be98);
+  --syn-subtext: var(--dim, #928374);
+  --syn-overlay: var(--faint, #7c6f64);
+  --tool-read: var(--blue, #7daea3);
+  --tool-write: var(--green, #a9b665);
+  --tool-edit: var(--magenta, #d3869b);
+  --tool-bash: var(--orange, #e78a4e);
+  --tool-grep: var(--cyan, #89b482);
+  --tool-web: var(--accent, #7fb4ca);
+  --tool-codemode: var(--yellow, #d8a657);
+  --tool-other: var(--dim, #928374);
+  --wash-mix: 22%;
 }
 
 * {
@@ -467,8 +489,15 @@ body {
   cursor: pointer;
 }
 
+/* Thinking has a colour of its own again — a quiet one, since there is usually
+   more of it than of anything else; it comes up to full while the model is
+   still writing, which is the only state the row has. */
 .think-h .name {
-  color: var(--dim);
+  color: color-mix(in srgb, var(--syn-mauve) 62%, var(--bg));
+}
+
+.think.live .think-h .name {
+  color: var(--syn-mauve);
 }
 
 
@@ -504,7 +533,7 @@ body {
   --hue: var(--tool-other, var(--dim));
   /* A tint of the page, not a fixed lightness: the same numbers then work on a
      dark theme and on a light one, where the tint has to be stronger to show. */
-  --wash: color-mix(in srgb, var(--hue) var(--wash-mix, 18%), var(--bg));
+  --wash: color-mix(in srgb, var(--hue) var(--wash-mix, 22%), var(--bg));
   margin: var(--row-gap) 0;
   padding: 0.28em var(--inset) 0.34em;
   border-left: 2px solid var(--hue);
@@ -514,14 +543,14 @@ body {
 /* A running call is the same hue, quieter, with a dashed edge: which one is
    still out has to read without comparing colours. */
 .tool.running {
-  --wash: color-mix(in srgb, var(--hue) calc(var(--wash-mix, 18%) * 0.7), var(--bg));
+  --wash: color-mix(in srgb, var(--hue) calc(var(--wash-mix, 22%) * 0.7), var(--bg));
   border-left-style: dashed;
 }
 
 /* The wash turns red when a call failed, whatever tool it was, the way pi's
    terminal blocks change state. */
 .tool.err {
-  --wash: color-mix(in srgb, var(--red) var(--wash-mix, 18%), var(--bg));
+  --wash: color-mix(in srgb, var(--red) var(--wash-mix, 22%), var(--bg));
   border-left-color: var(--red);
 }
 

@@ -994,7 +994,7 @@
     // the theme as well: the page has no palette of its own.
     for (const [k, v] of Object.entries(t.tool || {})) if (hex(v)) root.setProperty(`--tool-${k}`, v);
     for (const [k, v] of Object.entries(t.syntax || {})) if (hex(v)) root.setProperty(`--syn-${k}`, v);
-    root.setProperty("--wash-mix", t.mode === "light" ? "26%" : "18%");
+    root.setProperty("--wash-mix", t.mode === "light" ? "30%" : "22%");
     document.documentElement.style.colorScheme = t.mode === "light" ? "light" : "dark";
     if (t.mono) root.setProperty("--mono", t.mono);
     const meta = document.querySelector('meta[name="theme-color"]');

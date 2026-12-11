@@ -145,9 +145,10 @@ interrupted queue does not start another run.
 
 `$...$` and `$$...$$` render with KaTeX. Code is highlighted with highlight.js, in the theme's own
 colours. Every tool call is one block, and each tool wears a colour the theme names (read blue, bash
-orange, edit magenta, and so on); when a theme repeats a hue, the later tool steps to another shade
-or lightness so that no two bars look alike. A running call is quieter, with a dashed edge and a
-trailing ellipsis; a failed one turns red, name and error together. Inside, tools get their own
+orange, edit magenta, and so on); when a theme repeats a hue, the later role takes another lightness of
+its own hue first — the family stays — and only turns the wheel once those levels are spent. A running call is quieter, with a dashed edge and a
+trailing ellipsis; a failed one turns red, name and error together. Thinking keeps a quiet hue of
+its own, at full strength while the model is still writing. Inside, tools get their own
 layout: bash (command and full output), read/write (highlighted source), edit (coloured diff),
 codemode (highlighted script); other tools show their arguments and output. Folded, the bar says what
 the call touched — a path, a command, a query — and nothing else. Opened, that line wraps instead of
@@ -167,10 +168,12 @@ full-output file. Images and errors from tool results are shown in the same bloc
   home directory or `/tmp` through `/api/media`. Data URLs work too.
 - Sessions are pi's own, under `~/.pi/agent/sessions`.
 - Theme colors come from the current Omarchy theme (`colors.toml`); the font from `omarchy font
-  current`, which reads fontconfig. The tool hues and the syntax palette are the theme's as well —
-  each borrows the colour of the same name — so the page keeps no palette of its own, and a light
-  theme gets a light page. Both follow the desktop live: a new theme or font reaches the
-  open page without a restart. Every size is in `rem`, so the browser's own font-size setting
+  current`, which reads fontconfig. Every colour on the page is one of the theme's: its eight roles
+  are seated one at a time, so a provider, a thinking level, a tool and a syntax token never wear the
+  same colour by accident, and a theme that names eight distinct colours keeps all eight where its
+  author put them. The text tiers are the theme's foreground stepped toward its background, so they
+  are a hierarchy on any palette. Both follow the desktop live: a new theme or font
+  reaches the open page without a restart. Every size is in `rem`, so the browser's own font-size setting
   scales the whole UI (rem and em; KaTeX keeps its own math fonts).
 - The line above the composer is the context meter: it fills with the share of the window in use,
   green, yellow past 70%, red past 90%. While the agent runs a light sweeps along the filled part;

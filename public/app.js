@@ -809,19 +809,21 @@
 
   const HEAD = ".tool-h, .think-h";
 
-  // How tall this row will be once it is folded, which is not how tall its
-  // header is now: an open row wraps a long target onto a second line, and the
-  // folded one cuts it with an ellipsis. Measuring the open header would end
-  // the fold a line too low and snap on the paint that follows. Measured from a
-  // throwaway clone that is already folded.
-  function foldedHeight(el) {
-    const clone = el.cloneNode(true);
-    clone.classList.remove("open");
-    for (const child of [...clone.children]) if (!child.matches(HEAD)) child.remove();
-    clone.style.cssText = "position:absolute;left:0;right:0;top:0;height:auto;visibility:hidden;margin:0";
-    el.parentElement.appendChild(clone);
-    const height = clone.getBoundingClientRect().height;
-    clone.remove();
+  // How tall this row will be once it is folded — which is not how tall it is
+  // now, and not the header either. An open row wraps a long target onto extra
+  // lines; a folded one cuts it with an ellipsis, and a failed one carries an
+  // error line the open row does not have at all. So rather than guess at the
+  // difference, render the folded markup itself into a hidden box and measure
+  // that: whatever the paint is about to draw, this is its height.
+  function foldedHeight(row, block, index) {
+    const html =
+      block.kind === "thinking" ? thinkHtml({ ...block, open: false }, index, false) : toolHtml({ ...block, open: false }, index);
+    const holder = document.createElement("div");
+    holder.style.cssText = `position:absolute;left:0;top:0;width:${row.getBoundingClientRect().width}px;visibility:hidden;pointer-events:none`;
+    holder.innerHTML = html;
+    row.parentElement.appendChild(holder);
+    const height = holder.firstElementChild.getBoundingClientRect().height;
+    holder.remove();
     return height;
   }
 
@@ -831,9 +833,8 @@
   // that will drop the body: the other way round there is nothing left to
   // animate. Ease-out, no spring — a fold that bounces open again would read
   // as hesitation, and closing is the one direction that should feel final.
-  function foldRow(el, done) {
+  function foldRow(el, to, done) {
     const from = el.getBoundingClientRect().height;
-    const to = foldedHeight(el);
     if (!el.isConnected || Math.abs(from - to) < 2) return done();
     el.style.overflow = "hidden";
     // `contain: paint` keeps the fading body inside the shrinking box: an
@@ -2665,7 +2666,8 @@
         // Closing folds the row that is still here, then paints it away at
         // once. Paints are held for the length of the fold (see paint()).
         msg._folding = true;
-        foldRow(row, () => {
+        const index = Number(head.dataset.i);
+        foldRow(row, foldedHeight(row, b, index), () => {
           msg._folding = false;
           if (msg._node) paint(msg._node, msg);
           if (stick && !scrolling()) pinBottom(true);

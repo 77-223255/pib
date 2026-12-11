@@ -13,6 +13,14 @@
   const jumpBtn = $("jump");
   const progress = $("progress");
   const progressBar = $("progress-bar");
+  const progressWave = $("progress-wave");
+
+  // One period of a sine, repeated far enough to slide without a seam.
+  {
+    let d = "M0 4";
+    for (let x = 0; x < 4000; x += 32) d += ` Q${x + 8} 0 ${x + 16} 4 T${x + 32} 4`;
+    progressWave.querySelector("path").setAttribute("d", d);
+  }
   const zoom = $("zoom");
   const zoomImg = $("zoom-img");
   const zoomClose = $("zoom-close");
@@ -941,6 +949,11 @@
     if (progress._key !== key) {
       progress._key = key;
       progress.className = level + (live ? " live" : "");
+    }
+    if (progressWave.hidden === live) progressWave.hidden = !live;
+    if (progressWave._pct !== meter) {
+      progressWave._pct = meter;
+      progressWave.style.width = pct ? meter + "%" : "0";
     }
     const think = S.thinking || "";
     const phase = S.streaming ? S.phase || "running" : "idle";

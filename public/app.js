@@ -715,7 +715,9 @@
     else {
       const argText = args && Object.keys(args).length ? JSON.stringify(args, null, 2) : "";
       const argsBlock =
-        argText && argText !== "{}" ? copyBlock(`<pre class="tool-code tool-args">${esc(argText)}</pre>`, "json") : "";
+        argText && argText !== "{}"
+          ? copyBlock(`<pre class="tool-code tool-args"><code class="language-json">${esc(argText)}</code></pre>`, "json")
+          : "";
       body = argsBlock + outputHtml(b);
     }
     const state = b.running ? " running" : b.isError ? " err" : " ok";
@@ -1838,6 +1840,7 @@
     for (const m of S.messages) m.live = false;
     if (d.omitted) S.messages.unshift({ role: "note", text: `${d.omitted} earlier messages not shown` });
     contextFromMessages(d.messages || []);
+    if (d.queue) reconcileQueued([...(d.queue.steering || []), ...(d.queue.followUp || [])]);
     if (d.error) S.messages.push({ role: "note", tone: "err", text: d.error });
     else if (d.dead) S.messages.push({ role: "note", tone: "err", text: "pi is not running — restart pib" });
     if (S.streaming) {
@@ -1851,7 +1854,7 @@
     }
     renderAll();
     updateStatus();
-    if (!R.open && !C.open) input.focus({ preventScroll: true });
+    if (!R.open && !C.open && !P.open) input.focus({ preventScroll: true });
   }
 
   function onMessageStart(message) {
@@ -1886,6 +1889,22 @@
       const tail = S.messages[S.messages.length - 1];
       if (tail && tail.role === "user" && tail.text === text) return;
       push({ role: "user", text, images });
+      return;
+    }
+    if (message.role === "toolResult") {
+      const b = message.toolCallId ? findTool(message.toolCallId) : null;
+      if (b) {
+        b.running = false;
+        b.noResult = false;
+        b.output = textOf(message.content);
+        const imgs = imagesOf(message.content);
+        if (imgs.length) b.images = imgs;
+        if (message.details) b.details = message.details;
+        if (message.durationMs != null) b.durationMs = message.durationMs;
+        b.isError = Boolean(message.isError);
+        const owner = ownerOf(b);
+        if (owner) schedule(owner);
+      }
       return;
     }
     if (message.role === "custom") {
@@ -1965,9 +1984,13 @@
 
   function onMessageEnd(message) {
     if (!message || message.role !== "assistant") return;
-    const msg = currentLive() || S.messages[S.messages.length - 1];
-    if (!msg || msg.role !== "assistant") return;
+    const msg = currentLive() || [...S.messages].reverse().find((m) => m.role === "assistant");
+    if (!msg) return;
+    const opened = (msg.blocks || []).map((b) => b.open === true);
     msg.blocks = blocksFrom(message.content || [], collectResults());
+    msg.blocks.forEach((b, i) => {
+      if (opened[i]) b.open = true;
+    });
     msg.live = false;
     msg.error = message.errorMessage || "";
     msg.stopReason = message.stopReason || "";
@@ -2001,6 +2024,7 @@
       const imgs = imagesOf(rec.result && rec.result.content);
       if (imgs.length) b.images = imgs;
       b.isError = Boolean(rec.isError);
+      b.noResult = false;
       b.details = rec.result ? rec.result.details : undefined;
       b.durationMs = rec.durationMs;
     }
@@ -2049,10 +2073,13 @@
         S.turn = null;
         S.pending = [];
         renderQueued();
-        const last = S.messages[S.messages.length - 1];
-        if (last && last.role === "assistant") last.live = false;
+        for (const m of S.messages) {
+          if (m.role === "assistant" && m.live) {
+            m.live = false;
+            schedule(m);
+          }
+        }
         updateStatus();
-        if (last) schedule(last);
         return;
       }
       case "message_start":
@@ -2095,9 +2122,17 @@
         S.phase = "idle";
         S.pending = [];
         renderQueued();
-        const last = S.messages[S.messages.length - 1];
-        for (const m of S.messages) m.live = false;
-        if (last) schedule(last);
+        for (const m of S.messages) {
+          if (m.role !== "assistant") continue;
+          m.live = false;
+          for (const b of m.blocks || []) {
+            if (b.kind === "tool" && b.running) {
+              b.running = false;
+              b.noResult = true;
+            }
+          }
+          schedule(m);
+        }
         updateStatus();
         return push({
           role: "note",

@@ -156,6 +156,7 @@ function broadcast(payload) {
 
 let streaming = false;
 let piDead = false;
+let lastQueue = { steering: [], followUp: [] };
 
 const piArgs = ["--mode", "rpc"];
 if (process.env.PIB_MODEL) piArgs.push("--model", process.env.PIB_MODEL);
@@ -245,6 +246,7 @@ function onRecord(rec) {
   }
   if (rec.type === "agent_start") streaming = true;
   if (rec.type === "agent_settled") streaming = false;
+  if (rec.type === "queue_update") lastQueue = { steering: rec.steering || [], followUp: rec.followUp || [] };
   rec.seq = ++eventSeq;
   trackReplay(rec);
   broadcast(rec);
@@ -783,7 +785,7 @@ async function serveStatic(req, res, pathname) {
   const compressible = /^(text\/|application\/(json|javascript)|image\/svg)/.test(type);
   let out = body;
   if (compressible && /\bgzip\b/.test(String(req.headers["accept-encoding"] || ""))) {
-    const key = `${file}:${body.length}`;
+    const key = etag;
     let gz = gzipCache.get(key);
     if (!gz) {
       gz = gzipSync(body);
@@ -955,7 +957,6 @@ async function bootstrap(client) {
       bytes += size;
     }
     kept.reverse();
-    streaming = Boolean(s.isStreaming);
     client.send({
       type: "hello",
       cwd: sessionDir,
@@ -963,6 +964,7 @@ async function bootstrap(client) {
       instance: INSTANCE,
       theme,
       dead: piDead,
+      queue: lastQueue,
       state: {
         model: s.model || null,
         thinkingLevel: s.thinkingLevel || null,
@@ -987,10 +989,32 @@ async function bootstrap(client) {
     });
   }
   client.booting = false;
-  for (const payload of client.queue.splice(0)) {
-    if (payload.seq > epoch) {
-      client.send(payload);
+  // The replay journal already carries the latest delta of every text stream
+  // and tool it covers. Sending those queued copies as well would append the
+  // same words twice on reconnect.
+  const replayed = new Set(events.map((e) => e.seq));
+  const covered = new Map();
+  for (const e of events) {
+    const a = e.assistantMessageEvent;
+    if (e.type === "message_update" && a && /_delta$/.test(a.type || "")) {
+      const key = `${a.type}:${a.contentIndex}`;
+      covered.set(key, Math.max(covered.get(key) || 0, e.seq));
     }
+    if (e.type === "tool_execution_update" && e.toolCallId) {
+      covered.set(`tool:${e.toolCallId}`, Math.max(covered.get(`tool:${e.toolCallId}`) || 0, e.seq));
+    }
+  }
+  for (const payload of client.queue.splice(0)) {
+    if (payload.seq <= epoch || replayed.has(payload.seq)) continue;
+    const a = payload.assistantMessageEvent;
+    const key =
+      payload.type === "message_update" && a && /_delta$/.test(a.type || "")
+        ? `${a.type}:${a.contentIndex}`
+        : payload.type === "tool_execution_update" && payload.toolCallId
+          ? `tool:${payload.toolCallId}`
+          : null;
+    if (key && (covered.get(key) || 0) >= payload.seq) continue;
+    client.send(payload);
   }
 }
 

@@ -800,11 +800,48 @@
     const map = new Map();
     for (const [i, b] of (msg.blocks || []).entries()) {
       if (b.kind === "tool") map.set(blockKey(b, i), { running: !!b.running, open: b.open === true });
+      else if (b.kind === "thinking") map.set(`think:${i}`, { running: false, open: b.open === true });
     }
     return map;
   }
 
   const byKey = (node, key) => node.querySelector(`[data-key="${CSS.escape(key)}"]`);
+
+  const HEAD = ".tool-h, .think-h";
+  const EASE_OUT = "cubic-bezier(.4, 0, .2, 1)";
+
+  // How tall this row would be with its body folded away. Measured from a
+  // throwaway clone, because the real one is showing the body.
+  function foldedHeight(el) {
+    const clone = el.cloneNode(true);
+    for (const child of [...clone.children]) if (!child.matches(HEAD)) child.remove();
+    clone.style.cssText = "position:absolute;left:-9999px;top:0;right:0;height:auto;visibility:hidden";
+    el.parentElement.appendChild(clone);
+    const height = clone.getBoundingClientRect().height;
+    clone.remove();
+    return height;
+  }
+
+  // Closing animates the row that is still on screen, then asks for the paint
+  // that will drop the body: the other way round there is nothing left to
+  // animate. Opening is the reverse — the paint happens first, and grows the
+  // new row from the height the folded one had (see `_grow` in paint).
+  function foldRow(el, done) {
+    const from = el.getBoundingClientRect().height;
+    const to = foldedHeight(el);
+    const anim = el.animate([{ height: `${from}px` }, { height: `${to}px` }], { duration: 190, easing: EASE_OUT });
+    el.style.overflow = "hidden";
+    for (const child of [...el.children]) {
+      if (child.matches(HEAD)) continue;
+      child.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 130, easing: "ease-out", fill: "forwards" });
+    }
+    const finish = () => {
+      el.style.overflow = "";
+      done();
+    };
+    anim.onfinish = finish;
+    anim.oncancel = finish;
+  }
 
   function paint(node, msg) {
     node._msg = msg;
@@ -855,8 +892,26 @@
             const el = byKey(node, key);
             if (!el) continue;
             if (!was.open && state.open) {
-              // Opening: what was behind the tap slides out from the bar.
+              // Opening: what was behind the tap slides out from the bar, and
+              // the row grows from the height it had while folded.
               for (const child of [...el.children].slice(1)) reveal(child, -4);
+              const from = msg._grow?.get(key);
+              if (from != null) {
+                msg._grow.delete(key);
+                const to = el.getBoundingClientRect().height;
+                if (!reduced() && Math.abs(to - from) > 2) {
+                  el.style.overflow = "hidden";
+                  const grow = el.animate([{ height: `${from}px` }, { height: `${to}px` }], {
+                    duration: 420,
+                    easing: SPRING,
+                  });
+                  const settle = () => {
+                    el.style.overflow = "";
+                  };
+                  grow.onfinish = settle;
+                  grow.oncancel = settle;
+                }
+              }
             }
             const from = washes.get(key);
             if (from) {
@@ -2570,7 +2625,19 @@
     if (!b) return;
     const want = head.classList.contains("think-h") ? "thinking" : "tool";
     if (b.kind !== want) return;
-    b.open = !b.open;
+    const wasOpen = b.open === true;
+    b.open = !wasOpen;
+    const row = head.closest(".tool, .think");
+    if (row && !reduced()) {
+      if (wasOpen) {
+        // Closing: fold the row that is still here, then paint it away.
+        foldRow(row, () => schedule(msg));
+        return;
+      }
+      // Opening: remember where it starts so the paint can grow it from there.
+      if (!msg._grow) msg._grow = new Map();
+      msg._grow.set(row.dataset.key, row.getBoundingClientRect().height);
+    }
     schedule(msg);
   });
 

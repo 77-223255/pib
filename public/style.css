@@ -857,17 +857,22 @@ body {
 
 /* ----- jump to latest ----- */
 
+/* The whole strip is the click target; its only content is a white arrow. */
 #jump {
   position: absolute;
-  right: var(--pad);
+  left: 0;
+  right: 0;
   bottom: 100%;
-  padding: 0 6px;
+  width: 100%;
+  padding: 5px var(--pad);
   border: 0;
-  background: none;
+  border-top: 1px solid var(--sel);
+  background: var(--bg-raised);
   color: #fff;
   font: inherit;
-  line-height: 1.3;
-  text-shadow: 0 1px 4px var(--bg);
+  font-size: 0.85rem;
+  line-height: 1.5;
+  text-align: center;
   cursor: pointer;
 }
 
@@ -876,7 +881,7 @@ body {
 }
 
 #jump:hover {
-  text-shadow: 0 0 6px #fff;
+  background: var(--sel);
 }
 
 /* ----- slash completion ----- */

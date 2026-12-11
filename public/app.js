@@ -38,8 +38,6 @@
     home: "",
     theme: null,
     contextTokens: 0,
-    rate: 0,
-    turn: null,
     pending: [],
     blocks: [],
     images: [],
@@ -395,12 +393,6 @@
     return u.totalTokens || (u.input || 0) + (u.cacheRead || 0) + (u.cacheWrite || 0) + (u.output || 0);
   }
 
-  function estimateTokens(text) {
-    const s = String(text || "");
-    const cjk = (s.match(/[\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uffef]/g) || []).length;
-    return cjk + (Array.from(s).length - cjk) * 0.25;
-  }
-
   function fmtTokens(n) {
     n = Number(n) || 0;
     if (n >= 1e6) return (n / 1e6).toFixed(1).replace(/\.0$/, "") + "M";
@@ -410,16 +402,11 @@
 
   function contextFromMessages(messages) {
     let ctx = 0;
-    let rate = 0;
     for (const m of messages || []) {
       if (!m || m.role !== "assistant") continue;
-      if (m.usage) {
-        ctx = usageTokens(m.usage);
-        if (m.usage.output && m.durationMs > 0) rate = m.usage.output / (m.durationMs / 1000);
-      }
+      if (m.usage) ctx = usageTokens(m.usage);
     }
     if (ctx) S.contextTokens = ctx;
-    if (rate) S.rate = rate;
   }
 
   // ------------------------------------------------------------ colors
@@ -967,13 +954,10 @@
     const provider = model.provider || "";
     const window = Number(model.contextWindow) || 0;
     const pct = window ? Math.min(100, (S.contextTokens / window) * 100) : 0;
-    // The detail half of both readouts is dropped by CSS on narrow screens:
-    // context keeps only the percentage, and the rate keeps only its number.
+    // The detail half is dropped by CSS on narrow screens: context keeps only
+    // the percentage.
     const ctx = window
       ? `<span class="ctx-pct">${pct.toFixed(0)}%</span><span class="ctx-detail"> ${fmtTokens(S.contextTokens)}/${fmtTokens(window)}</span>`
-      : "—";
-    const rate = S.rate
-      ? `<span class="rate-num">${Math.round(S.rate)}</span><span class="rate-unit"> t/s</span>`
       : "—";
     const think = S.thinking || "";
     const phase = S.streaming ? S.phase || "running" : "idle";
@@ -981,8 +965,7 @@
 
     const leftHtml =
       `<span class="status-cwd">${esc(shortenPath(S.cwd, 3))}</span>` +
-      `<span class="status-ctx"><span class="sep">·</span><span class="ctx${window && pct > 70 ? " hot" : ""}">${ctx}</span></span>` +
-      `<span class="status-rate"><span class="sep">·</span><span class="rate">${rate}</span></span>`;
+      `<span class="status-ctx"><span class="sep">·</span><span class="ctx${window && pct > 70 ? " hot" : ""}">${ctx}</span></span>`;
     if (statusLeft._html !== leftHtml) {
       statusLeft.innerHTML = leftHtml;
       statusLeft._html = leftHtml;
@@ -1833,7 +1816,6 @@
     S.sessionId = d.state?.sessionId || S.sessionId;
     S.streaming = Boolean(d.state?.isStreaming);
     S.phase = S.streaming ? "running" : "idle";
-    S.turn = null;
     S.pending = [];
     applyTheme(d.theme);
     S.messages = fromPiMessages(d.messages || []);
@@ -1925,7 +1907,6 @@
       push({ role: "assistant", blocks: blocksFrom(message.content || [], new Map()), live: true });
       S.streaming = true;
       S.phase = "running";
-      S.turn = { t0: performance.now(), est: 0 };
       updateStatus();
     }
   }
@@ -1937,7 +1918,6 @@
     if (!msg) {
       msg = push({ role: "assistant", blocks: [], live: true });
       S.streaming = true;
-      if (!S.turn) S.turn = { t0: performance.now(), est: 0 };
       updateStatus();
     }
     const idx = Number.isInteger(e.contentIndex) ? e.contentIndex : 0;
@@ -1961,7 +1941,6 @@
     if (kind === "text") {
       if (e.type === "text_delta") {
         b.text = (b.text || "") + (e.delta || "");
-        if (S.turn) S.turn.est += estimateTokens(e.delta || "");
       } else if (e.type === "text_end" && typeof e.content === "string") {
         b.text = e.content;
       }
@@ -1974,11 +1953,6 @@
       b.args = e.toolCall.arguments || {};
     }
 
-    if (S.turn && rec.usage) {
-      const out = Math.max(Number(rec.usage.output) || 0, S.turn.est);
-      const secs = (performance.now() - S.turn.t0) / 1000;
-      if (out > 0 && secs > 0.4) S.rate = out / secs;
-    }
     schedule(msg);
   }
 
@@ -1995,12 +1969,7 @@
     msg.error = message.errorMessage || "";
     msg.stopReason = message.stopReason || "";
     const u = message.usage;
-    if (u) {
-      S.contextTokens = usageTokens(u) || S.contextTokens;
-      const secs = Number(message.durationMs) > 0 ? message.durationMs / 1000 : S.turn ? (performance.now() - S.turn.t0) / 1000 : 0;
-      if (u.output && secs > 0) S.rate = u.output / secs;
-    }
-    S.turn = null;
+    if (u) S.contextTokens = usageTokens(u) || S.contextTokens;
     schedule(msg);
     updateStatus();
   }
@@ -2065,13 +2034,11 @@
       case "agent_start":
         S.streaming = true;
         S.phase = "running";
-        S.turn = { t0: performance.now(), est: 0 };
-        return updateStatus();
+          return updateStatus();
       case "agent_settled": {
         S.streaming = false;
         S.phase = "idle";
-        S.turn = null;
-        S.pending = [];
+            S.pending = [];
         renderQueued();
         for (const m of S.messages) {
           if (m.role === "assistant" && m.live) {

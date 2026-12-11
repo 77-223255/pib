@@ -166,8 +166,8 @@ full-output file. Images and errors from tool results are shown in the same bloc
   current`, which reads fontconfig. Both follow the desktop live: a new theme or font reaches the
   open page without a restart. Every size is in `rem`, so the browser's own font-size setting
   scales the whole UI (rem and em; KaTeX keeps its own math fonts).
-- Context usage is grey, and red above 70% of the window. The tok/s readout is always there; below
-  900px wide, the context keeps just its percentage and the rate drops the `t/s`.
+- Context usage is grey, and red above 70% of the window. Below 900px wide it keeps just its
+  percentage.
 - The model name is the run indicator: while the agent works or thinks it breathes through the
   seven rainbow hues, and while it outputs text each character steps through them as a
   per-character marquee. Idle, it is plain grey again.

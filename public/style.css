@@ -384,7 +384,8 @@ body {
 /* ----- thinking, tools, notes ----- */
 
 .think {
-  margin: 0.45em 0;
+  margin: 0;
+  padding: 0.15em 0;
   color: var(--dim);
   font-size: 0.92em;
 }
@@ -430,9 +431,8 @@ body {
    failed, the way pi's terminal blocks change state. */
 .tool {
   --hue: var(--accent);
-  margin: 0.55em 0;
+  margin: 0;
   padding: 0.4em 0.8em 0.5em;
-  border-radius: 3px;
   background: color-mix(in srgb, var(--syn-green) 24%, var(--bg));
   background: hsl(from var(--syn-green) h calc(s * 0.7) 21%);
 }
@@ -699,16 +699,11 @@ button.tool-h .tool-status {
 }
 
 #status-left .status-ctx,
-#status-left .status-rate,
 #status-right .status-provider,
 #status-right .status-think {
   display: inline-flex;
   align-items: baseline;
   gap: 7px;
-}
-
-#status .rate {
-  color: var(--syn-green);
 }
 
 #status .ctx {
@@ -1196,11 +1191,9 @@ button.tool-h .tool-status {
   font-size: 0.69rem;
 }
 
-/* Narrow screens: tok/s stays visible, but both readouts lose their baggage —
-   the context keeps just its percentage and the rate drops its unit. */
+/* Narrow screens: the context keeps just its percentage. */
 @media (max-width: 900px) {
-  #status .ctx-detail,
-  #status .rate-unit {
+  #status .ctx-detail {
     display: none;
   }
 }

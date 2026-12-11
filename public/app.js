@@ -774,8 +774,7 @@
     );
   }
 
-  function assistantHtml(msg, isLast) {
-    const cursor = S.streaming && !S.dead && isLast && msg.live;
+  function assistantHtml(msg) {
     // Which thinking block, if any, is being written right now: the last one,
     // and only while the model is actually thinking.
     const thinkingAt =
@@ -786,8 +785,7 @@
       const b = blocks[i];
       if (b.kind === "text") {
         if (!b.text) continue;
-        const tail = cursor && i === blocks.length - 1 ? '<span class="cursor">▍</span>' : "";
-        out += `<div class="md">${md(b.text)}${tail}</div>`;
+        out += `<div class="md">${md(b.text)}</div>`;
       } else if (b.kind === "thinking") {
         if (!b.text) continue;
         out += thinkHtml(b, i, i === thinkingAt);
@@ -819,9 +817,6 @@
         }
         out += b._html;
       }
-    }
-    if (cursor && !blocks.length) {
-      out += '<div class="md"><span class="cursor">▍</span></div>';
     }
     if (!msg.live && msg.error) out += `<div class="note err">${esc(msg.error)}</div>`;
     else if (!msg.live && msg.stopReason === "length") out += `<div class="note">reply hit the output limit</div>`;

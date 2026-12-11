@@ -571,8 +571,8 @@
   }
 
   function toolStatus(b) {
-    // A running call says nothing on the right: its name pulses instead, the
-    // way a live thinking row does, and the count would change under it.
+    // A running call says nothing on the right; the count would change under
+    // the bar's own label every few frames.
     if (b.running) return "";
     let out = b.durationMs == null ? "" : `<span class="dur">${fmtDur(b.durationMs)}</span>`;
     const lines = outputLines(b);
@@ -784,8 +784,8 @@
       html = assistantHtml(msg);
     }
     // A running tool emits updates whose only visible effect is a line count
-    // that is not on screen while the bar is folded: rebuilding the message 20
-    // times a second restarts its pulse and makes the bar flicker.
+    // that is not on screen while the bar is folded: rebuilding the whole
+    // message twenty times a second for nothing makes the bar flicker.
     if (html !== node._html) {
       node._html = html;
       node.innerHTML = html;

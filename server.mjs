@@ -158,6 +158,10 @@ let streaming = false;
 let piDead = false;
 let lastModel = null;
 let lastThinking = null;
+// The last transcript we sent to anyone: pi answers RPC between turns, and a
+// page reloaded mid-answer should not stare at an empty page until the turn
+// ends. Refreshed by sendHistory, cleared when the session changes.
+let historyCache = null;
 
 const piArgs = ["--mode", "rpc"];
 if (process.env.PIB_MODEL) piArgs.push("--model", process.env.PIB_MODEL);
@@ -450,6 +454,7 @@ async function syncSessionId() {
   try {
     const state = await rpc({ type: "get_state" });
     if (state.success && state.data?.sessionId) {
+      if (currentSessionId !== state.data.sessionId) historyCache = null;
       currentSessionId = state.data.sessionId;
       // Another device changed the session: say so, so its page can follow
       // instead of appending a new session's turns to the old transcript.
@@ -951,8 +956,7 @@ async function sendHistory(client) {
     if (s.sessionId) currentSessionId = s.sessionId;
     if (s.model) lastModel = s.model;
     if (s.thinkingLevel) lastThinking = s.thinkingLevel;
-    client.send({
-      type: "history",
+    historyCache = {
       state: {
         model: s.model || null,
         thinkingLevel: s.thinkingLevel || null,
@@ -963,7 +967,8 @@ async function sendHistory(client) {
       messages: kept,
       omitted: all.length - kept.length,
       dead: piDead,
-    });
+    };
+    client.send({ type: "history", ...historyCache });
   } catch {
     // pi is busy for a long time or gone: the page keeps what it has.
   }
@@ -1121,6 +1126,7 @@ async function route(req, res) {
         res.end();
       } catch {}
     });
+    if (historyCache) client.send({ type: "history", ...historyCache, cached: true });
     if (replay.length) client.send({ type: "replay", events: replay.slice() });
     sendHistory(client);
     return;

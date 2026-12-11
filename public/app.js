@@ -760,8 +760,35 @@
     );
   }
 
+  // Thinking is a state, not prose: one line saying that it is thinking, how
+  // long it thought, and — only if asked — the text itself. The rail on the
+  // left keeps the message whole while the body is folded away.
+  function lastIndexOfKind(blocks, kind) {
+    for (let i = (blocks || []).length - 1; i >= 0; i--) if (blocks[i].kind === kind) return i;
+    return -1;
+  }
+
+  function thinkHtml(b, index, live) {
+    const open = b.open === true;
+    const lines = lineCount(String(b.text || "").trim());
+    return (
+      `<div class="think${live ? " live" : ""}${open ? " open" : ""}">` +
+      `<button class="think-h" type="button" data-i="${index}" aria-expanded="${open}">` +
+      `<span class="name">${live ? "thinking…" : "thinking"}</span>` +
+      (live || !lines ? "" : `<span class="meta">· ${lines} ${lines === 1 ? "line" : "lines"}</span>`) +
+      `<span class="more">${open ? "hide" : "show"}</span>` +
+      `</button>` +
+      (open ? `<div class="think-t">${esc(b.text)}</div>` : "") +
+      `</div>`
+    );
+  }
+
   function assistantHtml(msg, isLast) {
     const cursor = S.streaming && !S.dead && isLast && msg.live;
+    // Which thinking block, if any, is being written right now: the last one,
+    // and only while the model is actually thinking.
+    const thinkingAt =
+      S.streaming && !S.dead && msg.live && S.phase === "thinking" ? lastIndexOfKind(msg.blocks, "thinking") : -1;
     const blocks = msg.blocks || [];
     let out = "";
     for (let i = 0; i < blocks.length; i++) {
@@ -772,7 +799,7 @@
         out += `<div class="md">${md(b.text)}${tail}</div>`;
       } else if (b.kind === "thinking") {
         if (!b.text) continue;
-        out += `<div class="think">${esc(b.text)}</div>`;
+        out += thinkHtml(b, i, i === thinkingAt);
       } else if (b.kind === "tool") {
         // Tool results never mutate in place, so reference comparison is exact
         // and avoids re-escaping a large output on every streaming frame.
@@ -820,6 +847,7 @@
   }
 
   function paint(node, msg, isLast) {
+    node._msg = msg;
     if (msg.role === "user") {
       node.innerHTML =
         `<div class="user"><div class="txt">` +
@@ -2386,6 +2414,16 @@
       return false;
     }
   }
+
+  logEl.addEventListener("click", (event) => {
+    const head = event.target.closest(".think-h");
+    if (!head) return;
+    const msg = head.closest(".msg")?._msg;
+    const b = msg && msg.blocks && msg.blocks[Number(head.dataset.i)];
+    if (!b || b.kind !== "thinking") return;
+    b.open = !b.open;
+    schedule(msg);
+  });
 
   logEl.addEventListener("click", async (event) => {
     const btn = event.target.closest("button.copy");

@@ -938,7 +938,7 @@ body {
   display: flex;
   flex-direction: column;
   width: 100%;
-  max-height: min(38vh, 320px);
+  max-height: min(38dvh, 320px);
   overflow: hidden;
   border: 1px solid var(--sel);
   background: var(--bg);
@@ -946,6 +946,7 @@ body {
 
 #slash-list {
   overflow-y: auto;
+  overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: var(--sel) transparent;
 }
@@ -995,7 +996,7 @@ body {
   display: flex;
   flex-direction: column;
   width: 100%;
-  max-height: min(48vh, 420px);
+  max-height: min(48dvh, 420px);
   overflow: hidden;
   border: 1px solid var(--sel);
   background: var(--bg);
@@ -1024,6 +1025,7 @@ body {
 
 #picker-list {
   overflow-y: auto;
+  overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: var(--sel) transparent;
 }
@@ -1113,7 +1115,7 @@ body {
   display: flex;
   flex-direction: column;
   width: 100%;
-  max-height: min(48vh, 420px);
+  max-height: min(48dvh, 420px);
   overflow: hidden;
   border: 1px solid var(--sel);
   background: var(--bg);
@@ -1121,6 +1123,7 @@ body {
 
 #resume-list {
   overflow-y: auto;
+  overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: var(--sel) transparent;
 }
@@ -1158,6 +1161,31 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
   color: var(--fg);
+}
+
+.resume-del {
+  flex: 0 0 auto;
+  margin-left: 6px;
+  color: var(--faint);
+  cursor: pointer;
+}
+
+.resume-del:hover,
+.resume-row.confirm .resume-del {
+  color: var(--red);
+}
+
+@media (pointer: coarse) {
+  .slash-row {
+    padding: 6px 12px;
+  }
+  .pick-row,
+  .resume-row {
+    padding: 7px 12px;
+  }
+  .resume-del {
+    padding: 0 8px;
+  }
 }
 
 .resume-row.sel {

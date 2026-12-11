@@ -1304,14 +1304,27 @@
       .join("");
   }
 
-  // pi's queue_update is authoritative about what is still waiting; a prompt
-  // the page never sent itself is not shown (and cannot linger as a ghost).
+  // pi's queue is shared: what another device queued is queued here too, so a
+  // prompt this page never sent still shows below the answer. The one thing not
+  // to adopt back is a prompt that was just delivered — pi can list it for a
+  // moment after its message_start, and it would come back as a ghost.
+  const justDelivered = new Map();
+
+  function recentlyDelivered(text) {
+    const at = justDelivered.get(text);
+    if (at == null) return false;
+    if (performance.now() - at < 15000) return true;
+    justDelivered.delete(text);
+    return false;
+  }
+
   function reconcileQueued(texts) {
     const pool = S.pending.slice();
     const next = [];
     for (const text of texts) {
       const i = pool.findIndex((q) => q.text === text);
       if (i >= 0) next.push(pool.splice(i, 1)[0]);
+      else if (!recentlyDelivered(text)) next.push({ text, images: [], awaiting: false });
     }
     for (const q of pool) if (q.awaiting) next.push(q);
     S.pending = next;
@@ -1790,6 +1803,7 @@
     if (!message) return;
     if (message.role === "user") {
       const text = textOf(message.content);
+      justDelivered.set(text, performance.now());
       const images = imagesOf(message.content);
       // A queued prompt reaches the transcript only when pi delivers it.
       // pi removes it from queue_update before message_start, so match by text

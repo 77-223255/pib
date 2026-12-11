@@ -996,7 +996,14 @@ async function route(req, res) {
   }
 
   if (req.method === "GET" && url.pathname === "/api/health") {
-    return json(res, 200, { ok: true, pid: process.pid, cwd: CWD, port: actualPort, viewers: clients.size });
+    return json(res, 200, {
+      ok: true,
+      pid: process.pid,
+      cwd: CWD,
+      port: actualPort,
+      viewers: clients.size,
+      localViewers: [...clients].filter((c) => c.local && !c.closed).length,
+    });
   }
 
   if (req.method === "GET" && url.pathname === "/api/sessions") {
@@ -1089,6 +1096,9 @@ async function route(req, res) {
     res.write("retry: 1000\n\n");
     const client = {
       res,
+      // A tab on this machine arrives with 127.0.0.1 as its Host; a phone comes
+      // through tailscale serve and carries the tailnet name.
+      local: /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(String(req.headers.host || "")),
       booting: true,
       closed: false,
       queue: [],

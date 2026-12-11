@@ -37,11 +37,11 @@ async function open() {
   const record = readRecord();
   if (record && (await alive(record))) {
     console.log(`pib: ${record.url}  (${record.cwd})`);
-    // Give a previously open tab time to reconnect after a server restart.
-    await sleep(1500);
+    // A viewer on the phone is not a tab on this machine: only a local one
+    // means the browser is already showing it.
     const h = await healthBody(record.port);
-    if (h && h.viewers > 0) {
-      console.log("     already open in a browser tab");
+    if (h && h.localViewers > 0) {
+      console.log("     already open in a browser tab here");
       return;
     }
     openBrowser(record.url);
@@ -71,12 +71,6 @@ async function open() {
       const startedAt = new Date().toISOString();
       writeFileSync(RECORD, JSON.stringify({ pid: child.pid, port, url, cwd, startedAt }));
       console.log(`pib: ${url}  (${cwd})`);
-      await sleep(1500);
-      const after = await healthBody(port);
-      if (after && after.viewers > 0) {
-        console.log("     already open in a browser tab");
-        return;
-      }
       openBrowser(url);
       return;
     }

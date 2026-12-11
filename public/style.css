@@ -416,6 +416,10 @@ body {
   color: var(--faint);
 }
 
+.think-h .meta + .meta {
+  margin-left: -0.35em;
+}
+
 .think-h:hover .name {
   color: var(--fg);
 }

@@ -621,13 +621,14 @@
     return lineCount(cleanOutput(b.output, b.details));
   }
 
+  function fmtDur(ms) {
+    return ms >= 1000 ? (ms / 1000).toFixed(1) + "s" : Math.round(ms) + "ms";
+  }
+
   function toolStatus(b) {
     let out = "";
     if (b.running) out += `<span class="dur">running…</span>`;
-    else if (b.durationMs != null) {
-      const d = b.durationMs >= 1000 ? (b.durationMs / 1000).toFixed(1) + "s" : Math.round(b.durationMs) + "ms";
-      out += `<span class="dur">${d}</span>`;
-    }
+    else if (b.durationMs != null) out += `<span class="dur">${fmtDur(b.durationMs)}</span>`;
     // The count is for the finished call; while it runs it would change under
     // the bar's own label every few frames.
     if (!b.running) {
@@ -748,7 +749,8 @@
       `<div class="think${live ? " live" : ""}${open ? " open" : ""}">` +
       `<button class="think-h" type="button" data-i="${index}" aria-expanded="${open}">` +
       `<span class="name">${live ? "thinking…" : "thinking"}</span>` +
-      (live || !lines ? "" : `<span class="meta">· ${lines}</span>`) +
+      (live || b.durationMs == null ? "" : `<span class="meta">${fmtDur(b.durationMs)}</span>`) +
+      (live || !lines ? "" : `<span class="meta">${lines}</span>`) +
       `</button>` +
       (open ? `<div class="think-t">${esc(b.text)}</div>` : "") +
       `</div>`
@@ -1938,6 +1940,7 @@
       msg.blocks[idx] = b;
     }
 
+    if (kind === "thinking" && e.type === "thinking_start") b.t0 = performance.now();
     if (kind === "text") {
       if (e.type === "text_delta") {
         b.text = (b.text || "") + (e.delta || "");
@@ -1946,7 +1949,11 @@
       }
     } else if (kind === "thinking") {
       if (e.type === "thinking_delta") b.text = (b.text || "") + (e.delta || "");
-      else if (e.type === "thinking_end" && typeof e.content === "string") b.text = e.content;
+      else if (e.type === "thinking_end") {
+        if (typeof e.content === "string") b.text = e.content;
+        if (b.t0 != null) b.durationMs = performance.now() - b.t0;
+        b.t0 = null;
+      }
     } else if (e.type === "toolcall_end" && e.toolCall) {
       b.id = e.toolCall.id || b.id;
       b.name = e.toolCall.name || b.name;
@@ -1960,10 +1967,14 @@
     if (!message || message.role !== "assistant") return;
     const msg = currentLive() || [...S.messages].reverse().find((m) => m.role === "assistant");
     if (!msg) return;
-    const opened = (msg.blocks || []).map((b) => b.open === true);
+    const kept = (msg.blocks || []).map((b) => ({
+      open: b.open === true,
+      durationMs: b.durationMs != null ? b.durationMs : b.t0 != null ? performance.now() - b.t0 : null,
+    }));
     msg.blocks = blocksFrom(message.content || [], collectResults());
     msg.blocks.forEach((b, i) => {
-      if (opened[i]) b.open = true;
+      if (kept[i]?.open) b.open = true;
+      if (kept[i]?.durationMs != null && b.durationMs == null) b.durationMs = kept[i].durationMs;
     });
     msg.live = false;
     msg.error = message.errorMessage || "";

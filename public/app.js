@@ -1009,7 +1009,16 @@
 
   // ------------------------------------------------------------ send / stop
 
+  // The drawn caret cannot follow an IME composition on a phone: it tracks the
+  // committed text while the composing characters sit in front of it. Touch
+  // screens keep the browser's own caret instead.
+  const coarsePointer = window.matchMedia("(pointer: coarse)");
+
   function updateCaret() {
+    if (coarsePointer.matches) {
+      caretEl.style.display = "none";
+      return;
+    }
     const focused = document.activeElement === input;
     const collapsed = input.selectionStart === input.selectionEnd;
     if (!focused || !collapsed || R.open || P.open || C.open) {

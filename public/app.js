@@ -697,7 +697,7 @@
     const lines = lineCount(text.trim());
     const tail = lastLine(text);
     return (
-      `<div class="card think${live ? " live" : ""}${open ? " open" : ""}" data-i="${index}">` +
+      `<div class="think${live ? " live" : ""}${open ? " open" : ""}" data-i="${index}">` +
       `<button class="card-h think-h" type="button" data-i="${index}" aria-expanded="${open}">` +
       `<span class="name">thinking</span>` +
       (tail ? `<span class="tail">${esc(tail)}</span>` : "") +

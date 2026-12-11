@@ -532,9 +532,38 @@ body {
   overflow-wrap: anywhere;
 }
 
-/* Thinking is not a tool: its own hue keeps it apart from every tool card. */
+/* Thinking is not a card: it is the model talking to itself, so it stays a
+   plain row in the transcript while the tools below it are cards. */
 .think {
   --hue: var(--syn-mauve);
+  margin: 0;
+  padding: 0.2em 0;
+  color: var(--dim);
+  font-size: 0.92em;
+}
+
+/* The word itself is quiet: it is a state, not a label with a colour. */
+.think .card-h .name {
+  color: var(--dim);
+  font-weight: 400;
+}
+
+.think .card-h:hover .name {
+  filter: none;
+  color: var(--fg);
+}
+
+.think .card-b,
+.think .card-t {
+  background: none;
+  border-radius: 0;
+  box-shadow: none;
+  margin: 0;
+  padding: 0;
+}
+
+.think .card-t {
+  padding-top: 0.2em;
 }
 
 .tool[data-tool="read"] {

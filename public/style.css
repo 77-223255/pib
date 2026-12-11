@@ -896,8 +896,8 @@ button.tool-h .tool-status {
   }
 }
 
-/* Attach, stop and send are the same box, so their glyphs sit on one line and
-   the row stays aligned when the prompt grows. */
+/* Stop and send are the same box, so their glyphs sit on one line and the row
+   stays aligned when the prompt grows. */
 #stop,
 #send {
   flex: 0 0 auto;
@@ -914,41 +914,6 @@ button.tool-h .tool-status {
   line-height: 1;
 }
 
-/* Attach: a round button in the top right corner, over the transcript. */
-#attach {
-  position: fixed;
-  top: max(10px, env(safe-area-inset-top, 0px));
-  right: 12px;
-  z-index: 5;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 2.5em;
-  height: 2.5em;
-  padding: 0;
-  border: 1px solid var(--sel);
-  border-radius: 50%;
-  background: color-mix(in srgb, var(--bg-raised) 78%, transparent);
-  color: var(--fg);
-  font: inherit;
-  line-height: 1;
-  box-shadow: 0 2px 12px rgb(0 0 0 / 45%);
-  backdrop-filter: blur(6px);
-  cursor: pointer;
-}
-
-#attach:hover {
-  color: #fff;
-  border-color: color-mix(in srgb, var(--sel) 40%, var(--fg));
-}
-
-@media (pointer: coarse) {
-  #attach {
-    width: 2.8em;
-    height: 2.8em;
-  }
-}
-
 #stop {
   color: var(--faint);
   cursor: pointer;
@@ -959,9 +924,6 @@ button.tool-h .tool-status {
   display: none;
 }
 
-#attach:hover {
-  color: #fff;
-}
 
 #stop:hover {
   color: var(--red);

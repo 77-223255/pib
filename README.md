@@ -115,8 +115,8 @@ In menus: `↑`/`↓` move, `Enter` select, `Esc` close, `Tab` completes a slash
 
 ## Slash commands
 
-`/new` `/resume` `/compact` `/name` `/session` `/thinking` `/model` `/clone` `/copy` `/export`
-`/quit`
+`/new` `/resume` `/compact` `/name` `/session` `/thinking` `/model` `/clone` `/copy` `/add`
+`/export` `/quit`
 
 - `/resume` lists sessions of the current folder; `/resume all` (or `Tab`) shows every session.
   `Ctrl+D` twice deletes one; the current session is protected.
@@ -126,8 +126,8 @@ In menus: `↑`/`↓` move, `Enter` select, `Esc` close, `Tab` completes a slash
 
 ## Input
 
-Images can be pasted, dropped, or picked with the round `+` in the top right corner (on a phone that
-is the system picker, and the only way to reach the camera or the gallery). They appear in the
+Images can be pasted, dropped, or picked with `/add` (on a phone that is the system picker, and the
+only way to reach the camera or the gallery). They appear in the
 composer at their natural size, capped at
 `min(28vh, 300px)`; the attachment area is capped at `min(32vh, 340px)` and scrolls, so many images
 cannot grow the composer without bound. The prompt stops growing at five lines and scrolls; a pasted

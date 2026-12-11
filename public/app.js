@@ -9,7 +9,6 @@
   const input = $("input");
   const stopBtn = $("stop");
   const sendBtn = $("send");
-  const attachBtn = $("attach");
   const fileInput = $("file");
   const jumpBtn = $("jump");
   const attachmentsEl = $("attachments");
@@ -62,6 +61,7 @@
     { name: "/model", description: "show or set model (provider/id)", source: "pib" },
     { name: "/clone", description: "duplicate this session", source: "pib" },
     { name: "/copy", description: "copy the last reply", source: "pib" },
+    { name: "/add", description: "attach images", source: "pib" },
     { name: "/export", description: "export session as HTML [path]", source: "pib" },
     { name: "/quit", description: "stop the pib server", source: "pib" },
   ];
@@ -1269,6 +1269,14 @@
       await quitServer();
       return;
     }
+    if (plain && command === "/add") {
+      input.value = "";
+      grow();
+      // A click on the hidden file input opens the camera/gallery sheet; it
+      // needs this call to still be inside the keypress that asked for it.
+      fileInput.click();
+      return;
+    }
     const head = command.split(/\s+/)[0];
     if (plain && head === "/model" && command === "/model") {
       input.value = "";
@@ -2194,7 +2202,6 @@
   stopBtn.addEventListener("click", stop);
   // A phone has no drop target: the picker is the only way to reach the camera
   // or the gallery from here.
-  attachBtn.addEventListener("click", () => fileInput.click());
   fileInput.addEventListener("change", () => {
     for (const file of fileInput.files || []) addImage(file);
     fileInput.value = "";

@@ -164,18 +164,22 @@ async function healthBody(port) {
 // The pid changes whenever the server is restarted by hand, so identity is the
 // working directory, not the number. A single 800 ms timeout on a busy machine
 // used to declare a healthy server dead and start a second one beside it.
-async function alive(record) {
+async function probe(record) {
   for (let i = 0; i < 3; i++) {
     const body = await healthBody(record.port);
-    if (body && body.cwd === record.cwd) return true;
-    await sleep(400);
+    if (body && body.cwd === record.cwd) return body;
+    if (i < 2) await sleep(400);
   }
-  return false;
+  return null;
+}
+
+async function alive(record) {
+  return Boolean(await probe(record));
 }
 
 async function liveRecord(record) {
-  const body = await healthBody(record.port);
-  return body && body.cwd === record.cwd ? { ...record, pid: body.pid } : null;
+  const body = await probe(record);
+  return body ? { ...record, pid: body.pid } : null;
 }
 
 function isRunning(pid) {

@@ -1077,6 +1077,16 @@ button.tool-h .tool-status {
 }
 
 .pick-row,
+.resume-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 2px 12px;
+  font-size: 0.78rem;
+  line-height: 1.55;
+  white-space: nowrap;
+  color: var(--dim);
+}
 
 .pick-row .prov {
   flex: 0 0 auto;
@@ -1131,17 +1141,6 @@ button.tool-h .tool-status {
 }
 
 /* ----- /resume ----- */
-
-.resume-row {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  padding: 2px 12px;
-  font-size: 0.78rem;
-  line-height: 1.55;
-  white-space: nowrap;
-  color: var(--dim);
-}
 
 .resume-row .when {
   flex: 0 0 7.5em;

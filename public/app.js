@@ -1433,6 +1433,9 @@
     if (!S.streaming) return;
     try {
       const data = await post("/api/stop");
+      if (data.aborted === false) {
+        push({ role: "note", tone: "err", text: `stop failed: ${data.error || "no answer from pi"}` });
+      }
       // Esc in pi pulls the queued prompts back into the editor instead of
       // letting them run after the abort.
       const cleared = Array.isArray(data.cleared) ? data.cleared : [];
@@ -1838,6 +1841,7 @@
     if (d.omitted) S.messages.unshift({ role: "note", text: `${d.omitted} earlier messages not shown` });
     contextFromMessages(d.messages || []);
     if (d.error) S.messages.push({ role: "note", tone: "err", text: d.error });
+    else if (d.dead) S.messages.push({ role: "note", tone: "err", text: "pi is not running — restart pib" });
     if (S.streaming) {
       const last = S.messages[S.messages.length - 1];
       if (last && last.role === "assistant" && !last.stopReason) {

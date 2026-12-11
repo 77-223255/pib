@@ -125,6 +125,20 @@ try {
 const clients = new Set();
 
 const HISTORY_BUDGET = 1500 * 1000;
+// A phone that fell asleep with the socket half open stops reading while TCP
+// keeps accepting writes. The hello is capped well below this, so only a
+// stream that stopped draining can trip it.
+const MAX_BACKLOG = 12 * 1024 * 1024;
+
+function dropClient(client, why) {
+  if (client.closed) return;
+  client.closed = true;
+  clients.delete(client);
+  console.error(`pib: viewer dropped (${why}), ${client.res.writableLength} buffered`);
+  try {
+    client.res.destroy();
+  } catch {}
+}
 
 let eventSeq = 0;
 
@@ -203,6 +217,9 @@ function rpc(command, timeoutMs = 30000) {
 
 function onRecord(rec) {
   if (rec.type === "response" && rec.id && pending.has(rec.id)) {
+    // Everything before this answer is what the answer reflects; records that
+    // share its stdout chunk but come after it are not in it.
+    rec.atSeq = eventSeq;
     const p = pending.get(rec.id);
     pending.delete(rec.id);
     p.resolve(rec);
@@ -271,10 +288,13 @@ function trackReplay(rec) {
     const prev = replay[replay.length - 1];
     const pe = prev.type === "message_update" ? prev.assistantMessageEvent : null;
     if (pe && pe.type === e.type && pe.contentIndex === e.contentIndex) {
-      pe.delta = (pe.delta || "") + (e.delta || "");
-      prev.usage = rec.usage || prev.usage;
-      // The merged entry now stands for the newest delta.
-      prev.seq = rec.seq;
+      // A new record: the old one may already sit in a client's queue, and
+      // growing it there would send the same text twice on reconnect.
+      replay[replay.length - 1] = {
+        ...rec,
+        usage: rec.usage || prev.usage,
+        assistantMessageEvent: { ...e, delta: (pe.delta || "") + (e.delta || "") },
+      };
       return;
     }
   }
@@ -453,13 +473,13 @@ async function handleSessions(req, res) {
 }
 
 async function handleSwitchSessions(req, res) {
+  let body;
+  try {
+    body = await readBody(req);
+  } catch (e) {
+    return json(res, 400, { ok: false, error: String(e.message || e) });
+  }
   return withSessionLock(async () => {
-    let body;
-    try {
-      body = await readBody(req);
-    } catch (e) {
-      return json(res, 400, { ok: false, error: String(e.message || e) });
-    }
     const file = String(body.path || "");
     if (!isSessionPath(file)) return json(res, 400, { ok: false, error: "invalid session path" });
     if (streaming) return json(res, 409, { ok: false, error: "a run is in progress" });
@@ -625,12 +645,18 @@ async function handleCommand(req, res) {
     }
 
     if (name === "clone") {
-      if (streaming) return json(res, 409, { ok: false, error: "a run is in progress" });
-      const r = await rpc({ type: "clone" });
-      if (!r.success) throw new Error(r.error || "failed");
-      if (r.data?.cancelled) throw new Error("clone was cancelled");
-      await syncSessionId();
-      return json(res, 200, { ok: true, note: "session cloned", reload: true });
+      return withSessionLock(async () => {
+        if (streaming) return json(res, 409, { ok: false, error: "a run is in progress" });
+        try {
+          const r = await rpc({ type: "clone" });
+          if (!r.success) throw new Error(r.error || "failed");
+          if (r.data?.cancelled) throw new Error("clone was cancelled");
+          await syncSessionId();
+          return json(res, 200, { ok: true, note: "session cloned", reload: true });
+        } catch (e) {
+          return json(res, 400, { ok: false, error: String(e.message || e) });
+        }
+      });
     }
   } catch (e) {
     return json(res, 400, { ok: false, error: String(e.message || e) });
@@ -916,10 +942,22 @@ async function bootstrap(client) {
   let epoch = eventSeq;
   try {
     const state = await rpc({ type: "get_state" });
+    const s = state.success ? state.data : {};
+    if (s.sessionId) currentSessionId = s.sessionId;
+    if (s.model) lastModel = s.model;
+    if (s.thinkingLevel) lastThinking = s.thinkingLevel;
+    let sessionDir = CWD;
+    if (s.sessionFile) {
+      try {
+        const head = await readSessionHead(s.sessionFile);
+        if (head && head.header.cwd) sessionDir = head.header.cwd;
+      } catch {}
+    }
     const messages = await rpc({ type: "get_messages" });
-    // Everything pi has said up to here is in the hello. Events that happened
-    // before this point would be drawn a second time on top of it.
-    epoch = eventSeq;
+    // Everything pi has said up to here is in the hello. Records after this
+    // point are not, and are flushed from the queue below; nothing may await
+    // between here and the hello.
+    epoch = messages.atSeq ?? eventSeq;
     if (client.closed) return;
     const all = (messages.success && messages.data?.messages) || [];
     // A session that has run all day is megabytes of history, and every page
@@ -934,18 +972,7 @@ async function bootstrap(client) {
       bytes += size;
     }
     kept.reverse();
-    const s = state.success ? state.data : {};
     streaming = Boolean(s.isStreaming);
-    if (s.sessionId) currentSessionId = s.sessionId;
-    if (s.model) lastModel = s.model;
-    if (s.thinkingLevel) lastThinking = s.thinkingLevel;
-    let sessionDir = CWD;
-    if (s.sessionFile) {
-      try {
-        const head = await readSessionHead(s.sessionFile);
-        if (head && head.header.cwd) sessionDir = head.header.cwd;
-      } catch {}
-    }
     client.send({
       type: "hello",
       cwd: sessionDir,
@@ -1110,7 +1137,9 @@ async function route(req, res) {
         } catch {
           this.closed = true;
           clients.delete(this);
+          return;
         }
+        if (res.writableLength > MAX_BACKLOG) dropClient(this, "backlog");
       },
     };
     clients.add(client);

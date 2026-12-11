@@ -121,9 +121,8 @@
     return text ? stripTruncationFooter(outText(text), details) : "";
   }
 
-  function oneLine(s, max) {
-    const v = String(s ?? "").replace(/\s+/g, " ").trim();
-    return v.length > max ? v.slice(0, max) + "…" : v;
+  function oneLine(s) {
+    return String(s ?? "").replace(/\s+/g, " ").trim();
   }
 
   // ------------------------------------------------------------ markdown + math
@@ -505,21 +504,23 @@
 
   // ------------------------------------------------------------ rendering
 
+  // The header names the target in full: no ellipsis, it wraps instead. Tools
+  // that fall back to raw arguments show them in the body, so the header stays
+  // empty rather than repeating a cut-down copy.
   function toolTarget(name, args) {
     if (!args || typeof args !== "object") return "";
-    if (name === "bash" && typeof args.command === "string") return oneLine(args.command, 200);
+    if (name === "bash" && typeof args.command === "string") return oneLine(args.command);
     if (name === "codemode") return "";
     if (name === "subagent") {
-      return oneLine([args.agent, args.task].filter(Boolean).join(" · "), 180);
+      return oneLine([args.agent, args.task].filter(Boolean).join(" · "));
     }
     if (name === "read" && typeof (args.path || args.file_path) === "string") {
-      return oneLine(args.path || args.file_path, 140) + readRange(args);
+      return oneLine(args.path || args.file_path) + readRange(args);
     }
     for (const k of ["path", "file_path", "filePath", "pattern", "url", "query", "description", "prompt", "name"]) {
-      if (typeof args[k] === "string" && args[k].trim()) return oneLine(args[k], 140);
+      if (typeof args[k] === "string" && args[k].trim()) return oneLine(args[k]);
     }
-    const s = JSON.stringify(args);
-    return s && s !== "{}" ? oneLine(s, 120) : "";
+    return "";
   }
 
   function readRange(args) {
@@ -606,6 +607,8 @@
     return lineCount(cleanOutput(b.output, b.details));
   }
 
+  // The meta line (running, duration, size) closes the block on the left,
+  // the same place in every tool box.
   function toolMeta(b) {
     let out = "";
     if (b.running) out += `<span class="dur">running…</span>`;
@@ -615,7 +618,7 @@
     }
     const lines = outputLines(b);
     if (lines > 1) out += `<span class="lines">${lines} lines</span>`;
-    return out ? `<span class="meta">${out}</span>` : "";
+    return out ? `<div class="tool-foot">${out}</div>` : "";
   }
 
   function toolWarnings(b) {
@@ -689,11 +692,11 @@
       `<div class="tool${state}" data-tool="${esc(name)}">` +
       `<div class="tool-h"><span class="name">${esc(name)}</span>` +
       (target ? `<span class="args">${esc(target)}</span>` : "") +
-      toolMeta(b) +
       `</div>` +
       body +
       toolWarnings(b) +
       (b.images && b.images.length ? `<div class="tool-imgs">${imagesHtml(b.images)}</div>` : "") +
+      toolMeta(b) +
       `</div>`
     );
   }
@@ -703,17 +706,18 @@
     const text = outText(m.output || "");
     const lines = lineCount(text);
     const state = m.cancelled || (exit != null && exit !== 0) ? " err" : " ok";
+    const foot =
+      (exit != null && exit !== 0 ? `<span class="exit">exit ${exit}</span>` : "") +
+      (m.cancelled ? `<span class="exit">cancelled</span>` : "") +
+      (lines > 1 ? `<span class="lines">${lines} lines</span>` : "");
     return (
       `<div class="tool${state}" data-tool="shell">` +
       `<div class="tool-h"><span class="name">shell</span>` +
-      (m.command ? `<span class="args">${esc(oneLine(m.command, 200))}</span>` : "") +
-      `<span class="meta">` +
-      (exit != null && exit !== 0 ? `<span class="exit">exit ${exit}</span>` : "") +
-      (m.cancelled ? `<span class="exit">cancelled</span>` : "") +
-      (lines > 1 ? `<span class="lines">${lines} lines</span>` : "") +
-      `</span></div>` +
+      (m.command ? `<span class="args">${esc(oneLine(m.command))}</span>` : "") +
+      `</div>` +
       (text ? `<pre class="tool-o">${esc(text)}</pre>` : "") +
       (m.truncated ? `<div class="tool-warn">truncated</div>` : "") +
+      (foot ? `<div class="tool-foot">${foot}</div>` : "") +
       `</div>`
     );
   }
@@ -929,7 +933,7 @@
       statusLeft._html = leftHtml;
     }
 
-    const rightKey = [name, phase, provider, think, S.queued].join("\u0000");
+    const rightKey = [name, phase, provider, think].join("\u0000");
     if (statusRight._key !== rightKey) {
       const rightHtml =
         modelNameHtml(name, phase) +
@@ -938,8 +942,7 @@
           : "") +
         (think
           ? `<span class="status-think"><span class="sep">·</span><span class="think-level${think === "max" ? " level-max" : ""}" style="--lv:${thinkColor(think)}">${esc(THINK_LABEL[think] || think)}</span></span>`
-          : "") +
-        (S.queued ? `<span class="queued">+${S.queued}</span>` : "");
+          : "");
       // Rebuilding innerHTML restarts CSS animations, so only replace it when it changes.
       if (statusRight._html !== rightHtml) {
         statusRight.innerHTML = rightHtml;
@@ -1329,13 +1332,14 @@
       .join("");
   }
 
-  // pi's queue_update is authoritative; keep local sends that pi has not echoed yet.
+  // pi's queue_update is authoritative about what is still waiting; a prompt
+  // the page never sent itself is not shown (and cannot linger as a ghost).
   function reconcileQueued(texts) {
     const pool = S.pending.slice();
     const next = [];
     for (const text of texts) {
       const i = pool.findIndex((q) => q.text === text);
-      next.push(i >= 0 ? pool.splice(i, 1)[0] : { text, images: [] });
+      if (i >= 0) next.push(pool.splice(i, 1)[0]);
     }
     for (const q of pool) if (q.awaiting) next.push(q);
     S.pending = next;
@@ -1824,6 +1828,15 @@
         const delivered = S.pending.splice(idx, 1)[0];
         S.queued = S.pending.length;
         renderQueued();
+        // We may already show this prompt: the server and the page can disagree
+        // about whether a run is in progress, so a steer can come back as a
+        // delivery. One message, one bubble.
+        const oi = S.pendingUsers.findIndex((m) => m.text === text);
+        if (oi >= 0) {
+          S.pendingUsers.splice(oi, 1);
+          updateStatus();
+          return;
+        }
         push({ role: "user", text, images: images.length ? images : delivered.images });
         updateStatus();
         return;
@@ -1831,6 +1844,10 @@
       // Slash commands and templates are expanded by pi: the event text differs
       // from what was typed. Keep the echoed prompt, matched in send order.
       if (S.pendingUsers.shift()) return;
+      // A reconnect can clear the optimistic queue while its message is already
+      // on screen; the tail is then the same prompt, drawn once.
+      const tail = S.messages[S.messages.length - 1];
+      if (tail && tail.role === "user" && tail.text === text) return;
       push({ role: "user", text, images });
       return;
     }

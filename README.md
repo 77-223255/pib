@@ -50,7 +50,7 @@ requests stay blocked.
 | send, or steer while running | `Enter` |
 | newline | `Shift`+`Enter` |
 | stop, and pull queued prompts back into the editor | `Esc` or `■` |
-| jump to the newest message when scrolled up | click `↓ latest` |
+| jump to the newest message when scrolled up | click `↓` |
 | remove the last image or text tag | `Backspace` on an empty prompt |
 
 In menus: `↑`/`↓` move, `Enter` select, `Esc` close, `Tab` completes a slash command.
@@ -76,17 +76,20 @@ block over 12 lines becomes a `▤ N lines` tag. Enter sends, Shift+Enter breaks
 
 While the agent runs, a new prompt is queued by pi (steering) instead of joining the transcript. It
 stays pinned below the live answer, labelled `queued`, and moves into the conversation only when pi
-delivers it; the `+N` in the status line counts what is waiting. Delivery order and batching are
-pi's own (one steering message at a time by default). Stopping (Esc / ■) clears the queue and puts
-its text back in the editor, so an interrupted queue does not start another run.
+delivers it; one prompt is one bubble, even when the page and the server disagree about whether a
+run is in progress. Delivery order and batching are pi's own (one steering message at a time by
+default). Stopping (Esc / ■) clears the queue and puts its text back in the editor, so an
+interrupted queue does not start another run.
 
 `$...$` and `$$...$$` render with KaTeX. Code is highlighted with highlight.js. Every tool call is
 one block: while the tool runs the box takes that tool's own color (read blue, bash orange, edit
 violet, and so on), then the background turns green when it is done and red when it failed. Inside,
 tools get their own layout: bash (command and full output), read/write (highlighted source), edit
-(coloured diff), codemode (highlighted script); other tools show their arguments and output. Output
-is never cut: long output scrolls inside the block, and pi's truncation note still names the
-full-output file. Images, durations and errors from tool results are shown in the same block.
+(coloured diff), codemode (highlighted script); other tools show their arguments and output. A
+command or path in the header is never cut with an ellipsis, it wraps. The last line of the block,
+on the left, says how long it took, how many lines it produced and whether it is still running.
+Output is never cut: long output scrolls inside the block, and pi's truncation note still names the
+full-output file. Images and errors from tool results are shown in the same block.
 
 ## Notes
 
@@ -95,7 +98,7 @@ full-output file. Images, durations and errors from tool results are shown in th
   events since the last save, so the streaming answer and the running tool come back.
 - Markdown links open in a new tab; the chat itself never navigates away.
 - The transcript follows the newest line, including images that decode after the frame is painted.
-  Scrolling up stops the follow; `↓ latest` jumps back to the newest line.
+  Scrolling up stops the follow; the `↓` arrow jumps back to the newest line.
 - A reply can show a local image with `![alt](/absolute/path.png)`; pib serves image files under your
   home directory or `/tmp` through `/api/media`. Data URLs work too.
 - Sessions are pi's own, under `~/.pi/agent/sessions`.

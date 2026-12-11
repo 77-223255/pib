@@ -126,13 +126,18 @@ const clients = new Set();
 
 // A page that stopped reading (a phone asleep, a tunnel that dropped without a
 // FIN) would otherwise take an entire run's output into this process's memory.
-const MAX_BACKLOG = 4 * 1024 * 1024;
+// A phone that falls a few megabytes behind is normal on a slow tailnet; the
+// guard is for a socket that stopped draining entirely.
+const MAX_BACKLOG = 12 * 1024 * 1024;
 const HISTORY_BUDGET = 1500 * 1000;
 
-function dropClient(client) {
+function dropClient(client, why) {
   if (client.closed) return;
   client.closed = true;
   clients.delete(client);
+  // Rare and worth knowing: a viewer that goes away looks exactly like a hung
+  // page from the outside.
+  console.error(`pib: viewer dropped (${why || "unknown"}), ${client.res.writableLength} buffered`);
   try {
     client.res.destroy();
   } catch {}
@@ -1095,16 +1100,16 @@ async function route(req, res) {
         if (this.closed) return;
         try {
           res.write(`data: ${JSON.stringify(payload)}\n\n`);
-        } catch {
-          dropClient(this);
+        } catch (e) {
+          dropClient(this, "write failed: " + e.message);
           return;
         }
-        if (this.ready && res.writableLength > MAX_BACKLOG) dropClient(this);
+        if (this.ready && res.writableLength > MAX_BACKLOG) dropClient(this, "backlog");
       },
     };
     clients.add(client);
     // A socket can fail asynchronously, long after write() returned true.
-    res.on("error", () => dropClient(client));
+    res.on("error", (e) => dropClient(client, "socket error: " + e.message));
     req.on("close", () => {
       client.closed = true;
       clients.delete(client);
@@ -1169,11 +1174,11 @@ setInterval(() => {
     if (c.closed) continue;
     try {
       c.res.write(": ping\n\n");
-    } catch {
-      dropClient(c);
+    } catch (e) {
+      dropClient(c, "ping failed: " + e.message);
       continue;
     }
-    if (c.res.writableLength > MAX_BACKLOG) dropClient(c);
+    if (c.res.writableLength > MAX_BACKLOG) dropClient(c, "ping backlog");
   }
 }, 20000).unref();
 

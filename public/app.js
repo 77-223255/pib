@@ -19,11 +19,13 @@
   const slash = $("slash");
   const slashList = $("slash-list");
   const picker = $("picker");
+  const pickerPanel = $("picker-panel");
   const pickerList = $("picker-list");
   const pickerMsg = $("picker-msg");
   const pickerSearchWrap = $("picker-search-wrap");
   const pickerSearch = $("picker-search");
   const overlay = $("resume");
+  const resumePanel = $("resume-panel");
   const resumeList = $("resume-list");
   const resumeMsg = $("resume-msg");
 
@@ -1552,10 +1554,10 @@
     pickerMsg.textContent = P.error || "";
   }
 
-  function closePicker() {
+  function closePicker(refocus = true) {
     P.open = false;
     picker.hidden = true;
-    input.focus({ preventScroll: true });
+    if (refocus) input.focus({ preventScroll: true });
     updateJump();
   }
 
@@ -1565,6 +1567,16 @@
     P.error = "";
     renderPicker();
   }
+
+  // A phone has no arrow keys: the rows themselves are the controls.
+  pickerList.addEventListener("click", (event) => {
+    const row = event.target.closest(".pick-row");
+    if (!row || row.classList.contains("empty")) return;
+    const index = Array.prototype.indexOf.call(pickerList.children, row);
+    if (index < 0 || index >= P.items.length) return;
+    P.index = index;
+    choosePicker();
+  });
 
   pickerSearch.addEventListener("input", () => {
     P.query = pickerSearch.value;
@@ -1636,6 +1648,7 @@
           `<span class="when">${esc(fmtWhen(s.modified))}</span>` +
           `<span class="dir">${esc(shortenPath(s.cwd))}</span>` +
           `<span class="title">${esc(s.title)}</span>` +
+          (s.current ? "" : `<span class="resume-del" role="button" aria-label="delete session">×</span>`) +
           `</div>`
         );
       })
@@ -1682,13 +1695,27 @@
     renderResume();
   }
 
-  function closeResume() {
+  function closeResume(refocus = true) {
     R.open = false;
     R.pendingDelete = null;
     overlay.hidden = true;
-    input.focus();
+    if (refocus) input.focus();
     updateJump();
   }
+
+  // Tap a row to switch; tap its x to delete (twice, like Ctrl+D then Enter).
+  resumeList.addEventListener("click", (event) => {
+    const row = event.target.closest(".resume-row");
+    if (!row || row.classList.contains("empty")) return;
+    const index = Array.prototype.indexOf.call(resumeList.children, row);
+    if (index < 0 || index >= R.items.length) return;
+    R.index = index;
+    if (event.target.closest(".resume-del")) {
+      deleteResume();
+      return;
+    }
+    chooseResume();
+  });
 
   function moveResume(delta) {
     if (!R.items.length) return;
@@ -2121,6 +2148,18 @@
       S.blocks.push(text);
       renderTags();
     }
+  });
+
+  // Tapping the transcript (or anywhere outside) closes an open panel, the way
+  // Esc does on a keyboard; taps inside a panel never travel further, because a
+  // row's own tap can re-render the list and take the target out of the tree.
+  for (const panel of [pickerPanel, resumePanel]) {
+    panel.addEventListener("click", (event) => event.stopPropagation());
+  }
+  document.addEventListener("click", (event) => {
+    if (event.target.closest("#composer")) return;
+    if (P.open) closePicker(false);
+    else if (R.open) closeResume(false);
   });
 
   stopBtn.addEventListener("click", stop);

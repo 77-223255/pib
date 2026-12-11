@@ -702,6 +702,10 @@ button.tool-h .tool-status {
   color: var(--red);
 }
 
+.status-wait {
+  color: var(--faint);
+}
+
 /* A folded answer keeps its first screenful and fades it out; the word under
    it is the whole control. */
 .fold .md {

@@ -892,9 +892,27 @@ async function handleStop(req, res) {
 
 async function bootstrap(client) {
   let events = [];
+  // pi answers RPC between turns, so a page opened while it is writing waits
+  // for the whole answer to appear at once. Say hello right away instead: the
+  // shell, the status line and the live stream, then fill in the history when
+  // pi gets around to it.
+  const early = setTimeout(() => {
+    if (client.closed || !client.booting) return;
+    client.send({
+      type: "hello",
+      partial: true,
+      cwd: CWD,
+      home: homedir(),
+      instance: INSTANCE,
+      theme,
+      state: { isStreaming: streaming },
+      messages: [],
+    });
+  }, 1200);
   try {
     const state = await rpc({ type: "get_state" });
     const messages = await rpc({ type: "get_messages" });
+    clearTimeout(early);
     const s = state.success ? state.data : {};
     streaming = Boolean(s.isStreaming);
     if (s.sessionId) currentSessionId = s.sessionId;
@@ -923,6 +941,7 @@ async function bootstrap(client) {
     events = replay.slice();
     if (events.length) client.send({ type: "replay", events });
   } catch (e) {
+    clearTimeout(early);
     client.send({
       type: "hello",
       cwd: CWD,

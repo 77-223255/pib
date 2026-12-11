@@ -50,6 +50,7 @@
     queued: 0,
     instance: null,
     link: true,
+    ready: false,
   };
 
   const R = { open: false, loading: false, all: [], scope: "cwd", items: [], index: 0, pendingDelete: null, error: "" };
@@ -1007,6 +1008,8 @@
 
     const leftHtml = S.dead
       ? `<span class="status-dead">● pi exited</span>`
+      : !S.ready
+      ? `<span class="status-wait">connecting…</span>`
       : S.link
       ? `<span class="status-cwd">${esc(shortenPath(S.cwd, 3))}</span>` +
       `<span class="status-ctx"><span class="sep">·</span><span class="ctx${window && pct > 70 ? " hot" : ""}">${ctx}</span></span>` +
@@ -1893,6 +1896,18 @@
       return;
     }
     if (d.instance) S.instance = d.instance;
+    S.ready = true;
+    // The server says hello before pi answers, so a page opened mid-run shows
+    // the shell at once; the full hello arrives when the turn is over.
+    if (d.partial) {
+      S.cwd = d.cwd || S.cwd;
+      S.home = d.home || S.home;
+      S.streaming = Boolean(d.state?.isStreaming) || S.streaming;
+      S.phase = S.streaming ? S.phase || "running" : "idle";
+      applyTheme(d.theme);
+      updateStatus();
+      return;
+    }
     S.cwd = d.cwd || "";
     S.home = d.home || "";
     S.model = d.state?.model || null;
@@ -2420,10 +2435,10 @@
       handle(rec);
     };
     source.onerror = () => {
-      if (!S.link) {
-        source.close();
-        return;
-      }
+      // One dead source, one retry: a second error event on the same object
+      // must not swallow the loop.
+      if (source._dead) return;
+      source._dead = true;
       S.link = false;
       updateStatus();
       source.close();

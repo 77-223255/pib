@@ -237,12 +237,23 @@
     extensions: [mathBlock, mathInline],
   });
 
+  // A streaming message repaints all of its blocks, not just the one that
+  // changed; remembering the last parse per text keeps a tool update from
+  // re-parsing the prose above it.
+  const mdCache = new Map();
+
   function md(text) {
+    const hit = mdCache.get(text);
+    if (hit !== undefined) return hit;
+    let html;
     try {
-      return marked.parse(text);
+      html = marked.parse(text);
     } catch {
-      return `<pre>${esc(text)}</pre>`;
+      html = `<pre>${esc(text)}</pre>`;
     }
+    if (mdCache.size >= 80) mdCache.delete(mdCache.keys().next().value);
+    mdCache.set(text, html);
+    return html;
   }
 
   // ------------------------------------------------------------ pi messages

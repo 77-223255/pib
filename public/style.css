@@ -110,6 +110,14 @@ body {
   background: var(--bg-deep);
 }
 
+/* A message far above the viewport costs nothing to keep in the tree, and
+   remembers how tall it was the last time it was laid out. Long sessions are
+   mostly off screen. */
+.msg {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 120px;
+}
+
 .md {
   margin: 0.15em 0;
 }

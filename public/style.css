@@ -513,18 +513,20 @@ body {
   margin: 0;
   padding: 0.4em var(--inset) 0.5em;
   background: var(--wash);
-  /* Two bars stacked have no margin between them, and at fractional device
-     pixels their two edges can antialias against the page and leave a
-     hairline. The bar paints one pixel higher than it measures, so the bar
-     below always covers the boundary rather than sharing it. */
-  box-shadow: 0 -1px 0 0 var(--wash);
 }
 
 .tool.err {
   --wash: color-mix(in srgb, var(--syn-red) 30%, var(--bg));
   --wash: hsl(from var(--syn-red) h calc(s * 0.6) 20%);
   background: var(--wash);
-  box-shadow: 0 -1px 0 0 var(--wash);
+}
+
+/* Two bars stacked have no margin between them, but at fractional device
+   pixels the shared edge can resolve to a sliver of page instead of a
+   boundary. They overlap by a pixel: the lower bar owns the edge, so the
+   page cannot show between them at any scale. */
+.tool + .tool {
+  margin-top: -1px;
 }
 
 .tool.err .name {

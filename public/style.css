@@ -461,8 +461,9 @@ body {
   align-items: baseline;
   gap: 0.45em;
   width: 100%;
-  /* The inset the tool bars use, so the words start in the same column. */
-  padding: 0 0 0 var(--inset);
+  /* Flush with the transcript: the row belongs to its own thinking text, not
+     to the tool bars underneath it. */
+  padding: 0;
   font: inherit;
   color: inherit;
   text-align: left;
@@ -482,7 +483,6 @@ body {
   display: inline-flex;
   gap: 0.6em;
   margin-left: auto;
-  padding-right: var(--inset);
   color: var(--meta);
   white-space: nowrap;
 }

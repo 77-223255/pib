@@ -168,10 +168,10 @@ full-output file. Images and errors from tool results are shown in the same bloc
   current`, which reads fontconfig. Both follow the desktop live: a new theme or font reaches the
   open page without a restart. Every size is in `rem`, so the browser's own font-size setting
   scales the whole UI (rem and em; KaTeX keeps its own math fonts).
-- Context usage is grey, and red above 70% of the window. Below 900px wide it keeps just its
-  percentage.
-- The model name is the run indicator: while the agent works or thinks it breathes through the
-  seven rainbow hues, and while it outputs text each character steps through them as a
-  per-character marquee. Idle, it is plain grey again.
+- The line above the composer is the context meter: it fills with the share of the window in use,
+  green, yellow past 70%, red past 90%. While the agent runs a light sweeps along the filled part;
+  idle, the line sits still.
+- The status bar is a name and a provider: the model in grey, the provider in green. The thinking
+  level keeps its moving hue.
 - Binds `127.0.0.1` only and checks the `Origin` header on POST. Optional environment:
   `PIB_PORT`, `PIB_MODEL`, `PIB_PROVIDER`, `PIB_NO_OPEN`.

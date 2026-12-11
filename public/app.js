@@ -11,6 +11,8 @@
   const sendBtn = $("send");
   const fileInput = $("file");
   const jumpBtn = $("jump");
+  const progress = $("progress");
+  const progressBar = $("progress-bar");
   const zoom = $("zoom");
   const zoomImg = $("zoom-img");
   const zoomClose = $("zoom-close");
@@ -928,18 +930,23 @@
     const provider = model.provider || "";
     const window = Number(model.contextWindow) || 0;
     const pct = window ? Math.min(100, (S.contextTokens / window) * 100) : 0;
-    // The detail half is dropped by CSS on narrow screens: context keeps only
-    // the percentage.
-    const ctx = window
-      ? `<span class="ctx-pct">${pct.toFixed(0)}%</span><span class="ctx-detail"> ${fmtTokens(S.contextTokens)}/${fmtTokens(window)}</span>`
-      : "—";
+    const meter = pct.toFixed(1);
+    if (progressBar._pct !== meter) {
+      progressBar._pct = meter;
+      progressBar.style.width = pct ? meter + "%" : "0";
+    }
+    const level = pct > 90 ? "hot" : pct > 70 ? "warn" : "";
+    const live = S.streaming && !S.dead;
+    const key = level + (live ? " live" : "");
+    if (progress._key !== key) {
+      progress._key = key;
+      progress.className = level + (live ? " live" : "");
+    }
     const think = S.thinking || "";
     const phase = S.streaming ? S.phase || "running" : "idle";
     const running = phase !== "idle";
 
-    const leftHtml =
-      `<span class="status-cwd">${esc(shortenPath(S.cwd, 3))}</span>` +
-      `<span class="status-ctx"><span class="sep">·</span><span class="ctx${window && pct > 70 ? " hot" : ""}">${ctx}</span></span>`;
+    const leftHtml = `<span class="status-cwd">${esc(shortenPath(S.cwd, 3))}</span>`;
     if (statusLeft._html !== leftHtml) {
       statusLeft.innerHTML = leftHtml;
       statusLeft._html = leftHtml;

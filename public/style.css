@@ -700,8 +700,59 @@ button.tool-h .tool-status {
 #composer {
   position: relative;
   flex: 0 0 auto;
-  border-top: 1px solid var(--sel);
   background: var(--bg);
+}
+
+/* The divider is the context meter: green, yellow past 70, red past 90. While
+   the agent runs a light sweeps along the filled part. */
+#progress {
+  height: 2px;
+  background: var(--sel);
+}
+
+#progress-bar {
+  position: relative;
+  width: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--syn-green);
+  transition:
+    width 0.3s ease,
+    background-color 0.3s ease;
+}
+
+#progress.warn #progress-bar {
+  background: var(--syn-yellow);
+}
+
+#progress.hot #progress-bar {
+  background: var(--syn-red);
+}
+
+#progress-bar::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 38%;
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 55%), transparent);
+  transform: translateX(-100%);
+  opacity: 0;
+}
+
+#progress.live #progress-bar::after {
+  opacity: 1;
+  animation: sweep 1.5s linear infinite;
+}
+
+@keyframes sweep {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(263%);
+  }
 }
 
 #composer .wrap {
@@ -763,20 +814,11 @@ button.tool-h .tool-status {
   color: var(--sel);
 }
 
-#status-left .status-ctx,
 #status-right .status-provider,
 #status-right .status-think {
   display: inline-flex;
   align-items: baseline;
   gap: 7px;
-}
-
-#status .ctx {
-  color: var(--dim);
-}
-
-#status .ctx.hot {
-  color: var(--red);
 }
 
 .think-level {
@@ -1210,13 +1252,6 @@ button.tool-h .tool-status {
   border-top: 1px solid var(--sel);
   color: var(--red);
   font-size: 0.69rem;
-}
-
-/* Narrow screens: the context keeps just its percentage. */
-@media (max-width: 900px) {
-  #status .ctx-detail {
-    display: none;
-  }
 }
 
 @media (max-width: 760px) {

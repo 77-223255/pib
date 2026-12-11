@@ -1,18 +1,18 @@
 :root {
   --pad: 22px;
-  /* syntax palette: high-contrast (GitHub Dark High Contrast / Dracula style) */
-  --syn-mauve: #d2a8ff;
-  --syn-blue: #79c0ff;
-  --syn-green: #7ee787;
-  --syn-teal: #56d4dd;
-  --syn-sky: #a5d6ff;
-  --syn-peach: #ffa657;
-  --syn-yellow: #ffd166;
-  --syn-red: #ff7b72;
-  --syn-pink: #ff9ecb;
-  --syn-text: #e6edf3;
-  --syn-subtext: #c9d1d9;
-  --syn-overlay: #9198a1;
+  /* syntax palette: Gruvbox Material, dark */
+  --syn-mauve: #d3869b;
+  --syn-blue: #7daea3;
+  --syn-green: #a9b665;
+  --syn-teal: #89b482;
+  --syn-sky: #7fb4ca;
+  --syn-peach: #e78a4e;
+  --syn-yellow: #d8a657;
+  --syn-red: #ea6962;
+  --syn-grey: #928374;
+  --syn-text: #d4be98;
+  --syn-subtext: #c9b99a;
+  --syn-overlay: #928374;
 }
 
 * {
@@ -486,7 +486,7 @@ body {
    tool's own color; the wash turns green when it is done and red when it
    failed, the way pi's terminal blocks change state. */
 .tool {
-  --hue: var(--accent);
+  --hue: var(--syn-grey);
   margin: 0;
   padding: 0.4em 0.8em 0.5em;
   /* Done keeps the tool's own hue, dimmed almost to the background: the bar
@@ -542,7 +542,7 @@ body {
 
 .tool[data-tool="codemode"],
 .tool[data-tool="subagent"] {
-  --hue: var(--syn-pink);
+  --hue: var(--syn-yellow);
 }
 
 .tool-h {
@@ -745,6 +745,7 @@ button.tool-h .tool-status {
 
 #status-right .provider {
   font-weight: 600;
+  color: var(--syn-green);
 }
 
 .status-cwd {
@@ -822,53 +823,8 @@ button.tool-h .tool-status {
 /* Run indicator: the model name itself.
    - running / thinking: the whole name breathes through the seven rainbow hues
    - output: each character jumps hue in a stepped marquee (pixel-like) */
-#status-right .model.breathe {
-  animation:
-    model-hue 7s linear infinite,
-    model-breath 2.4s ease-in-out infinite;
-}
-
-@keyframes model-hue {
-  0% { color: #ff5f56; }
-  14.28% { color: #ff9f43; }
-  28.57% { color: #ffd75f; }
-  42.85% { color: #7ec46a; }
-  57.14% { color: #6aa9ff; }
-  71.42% { color: #8a7bff; }
-  85.71% { color: #c78bff; }
-  100% { color: #ff5f56; }
-}
-
-@keyframes model-breath {
-  0%, 100% {
-    opacity: 0.62;
-    text-shadow: 0 0 2px currentColor;
-  }
-  50% {
-    opacity: 1;
-    text-shadow: 0 0 9px currentColor;
-  }
-}
-
-#status-right .model.output {
-  white-space: pre;
-}
-
-#status-right .model.output .ch {
-  display: inline-block;
-  animation: char-hue 1.4s steps(1, end) infinite;
-  animation-delay: calc(var(--i) * -0.2s);
-}
-
-@keyframes char-hue {
-  0% { color: #ff5f56; }
-  14.28% { color: #ff9f43; }
-  28.57% { color: #ffd75f; }
-  42.85% { color: #7ec46a; }
-  57.14% { color: #6aa9ff; }
-  71.42% { color: #8a7bff; }
-  85.71% { color: #c78bff; }
-  100% { color: #ff5f56; }
+#status-right .model {
+  color: var(--dim);
 }
 
 #attachments {
@@ -1121,6 +1077,7 @@ button.tool-h .tool-status {
 .pick-row .prov {
   flex: 0 0 auto;
   font-weight: 600;
+  color: var(--syn-green);
 }
 
 .pick-row .id,

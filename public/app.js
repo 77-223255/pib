@@ -417,67 +417,6 @@
 
   const hex = (v) => (/^#[0-9a-f]{3}$/i.test(String(v || "")) || /^#[0-9a-f]{6}$/i.test(String(v || "")) ? v : null);
 
-  function hexToRgb(value) {
-    let h = String(value).replace("#", "");
-    if (h.length === 3) h = h.split("").map((c) => c + c).join("");
-    const n = parseInt(h, 16);
-    return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
-  }
-
-  function rgbToHex({ r, g, b }) {
-    return "#" + [r, g, b].map((v) => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, "0")).join("");
-  }
-
-  function luminance({ r, g, b }) {
-    const f = (v) => {
-      v /= 255;
-      return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
-    };
-    return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
-  }
-
-  function contrast(a, b) {
-    const l1 = luminance(a);
-    const l2 = luminance(b);
-    return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
-  }
-
-  function mix(a, b, t) {
-    return { r: a.r + (b.r - a.r) * t, g: a.g + (b.g - a.g) * t, b: a.b + (b.b - a.b) * t };
-  }
-
-  // Nudge a theme color toward the foreground until it reads on the background.
-  function readable(color) {
-    if (!hex(color)) return "var(--dim)";
-    const t = S.theme || {};
-    const bg = hexToRgb(hex(t.bg) || "#000000");
-    const fg = hexToRgb(hex(t.fg) || "#ffffff");
-    let c = hexToRgb(color);
-    for (let i = 0; i < 8 && contrast(c, bg) < 4.5; i++) c = mix(c, fg, 0.15);
-    return rgbToHex(c);
-  }
-
-  function palette() {
-    const t = S.theme || {};
-    const list = [t.blue, t.magenta, t.cyan, t.green, t.yellow, t.orange, t.red, t.accent].map(hex).filter(Boolean);
-    return [...new Set(list)];
-  }
-
-  const providerColors = new Map();
-
-  function providerColor(id) {
-    const key = String(id);
-    const cached = providerColors.get(key);
-    if (cached) return cached;
-    const list = palette();
-    if (!list.length) return "var(--dim)";
-    let h = 0;
-    for (const ch of key) h = (h * 31 + ch.charCodeAt(0)) | 0;
-    const color = readable(list[Math.abs(h) % list.length]);
-    providerColors.set(key, color);
-    return color;
-  }
-
   const THINK_COLOR = {
     off: "var(--syn-overlay)",
     minimal: "var(--syn-sky)",
@@ -1009,9 +948,9 @@
     const rightKey = [name, phase, provider, think].join("\u0000");
     if (statusRight._key !== rightKey) {
       const rightHtml =
-        modelNameHtml(name, phase) +
+        modelNameHtml(name) +
         (provider
-          ? `<span class="status-provider"><span class="sep">·</span><span class="provider" style="color:${providerColor(provider)}">${esc(provider)}</span></span>`
+          ? `<span class="status-provider"><span class="sep">·</span><span class="provider">${esc(provider)}</span></span>`
           : "") +
         (think
           ? `<span class="status-think"><span class="sep">·</span><span class="think-level${think === "max" ? " level-max" : ""}" style="--lv:${thinkColor(think)}">${esc(THINK_LABEL[think] || think)}</span></span>`
@@ -1031,21 +970,14 @@
 
   // The model name is the run indicator: a breathing rainbow while the agent
   // works or thinks, a per-character rainbow marquee while it outputs text.
-  function modelNameHtml(name, phase) {
-    if (phase !== "output") {
-      const breathe = phase === "running" || phase === "thinking" ? " breathe" : "";
-      return `<span class="model${breathe}">${esc(name)}</span>`;
-    }
-    const chars = Array.from(String(name))
-      .map((ch, i) => `<span class="ch" style="--i:${i}">${esc(ch)}</span>`)
-      .join("");
-    return `<span class="model output">${chars}</span>`;
+  function modelNameHtml(name) {
+    return `<span class="model">${esc(name)}</span>`;
   }
+
 
   function applyTheme(t) {
     if (!t) return;
     S.theme = t;
-    providerColors.clear();
     statusRight._key = null;
     const root = document.documentElement.style;
     const map = {
@@ -1630,7 +1562,7 @@
         if (P.kind !== "model") return `<div class="${cls}"><span class="label">${esc(it.label)}</span></div>`;
         return (
           `<div class="${cls}">` +
-          `<span class="prov" style="color:${providerColor(it.provider)}">${esc(it.provider)}</span>` +
+          `<span class="prov">${esc(it.provider)}</span>` +
           `<span class="id">${esc(it.id)}</span>` +
           `<span class="meta">${esc(it.name)}${it.ctx ? ` · ${fmtTokens(it.ctx)}` : ""}</span>` +
           `</div>`

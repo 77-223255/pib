@@ -638,6 +638,11 @@
 
   // The meta line (running, duration, size) closes the block on the left,
   // the same place in every tool box.
+  // The bare number is the line count; the word for it was noise.
+  function outputLines(b) {
+    return lineCount(cleanOutput(b.output, b.details));
+  }
+
   function toolStatus(b) {
     let out = "";
     if (b.running) out += `<span class="dur">running…</span>`;
@@ -645,6 +650,8 @@
       const d = b.durationMs >= 1000 ? (b.durationMs / 1000).toFixed(1) + "s" : Math.round(b.durationMs) + "ms";
       out += `<span class="dur">${d}</span>`;
     }
+    const lines = outputLines(b);
+    if (lines > 1) out += `<span class="lines">${lines}</span>`;
     return out;
   }
 
@@ -739,9 +746,11 @@
     const exit = typeof m.exitCode === "number" ? m.exitCode : null;
     const text = outText(m.output || "");
     const state = m.cancelled || (exit != null && exit !== 0) ? " err" : " ok";
+    const lines = lineCount(text);
     const foot =
       (exit != null && exit !== 0 ? `<span class="exit">exit ${exit}</span>` : "") +
-      (m.cancelled ? `<span class="exit">cancelled</span>` : "");
+      (m.cancelled ? `<span class="exit">cancelled</span>` : "") +
+      (lines > 1 ? `<span class="lines">${lines}</span>` : "");
     return (
       `<div class="tool${state}" data-tool="shell">` +
       `<div class="tool-h"><span class="name">shell</span>` +
@@ -757,6 +766,14 @@
   // Thinking is a state, not prose: one line saying that it is thinking, how
   // long it thought, and — only if asked — the text itself. The rail on the
   // left keeps the message whole while the body is folded away.
+  function lineCount(text) {
+    return text ? text.split("\n").length : 0;
+  }
+
+  function isLongText(text) {
+    return text.length > 3000 || text.split("\n").length > 30;
+  }
+
   function lastIndexOfKind(blocks, kind) {
     for (let i = (blocks || []).length - 1; i >= 0; i--) if (blocks[i].kind === kind) return i;
     return -1;
@@ -764,10 +781,12 @@
 
   function thinkHtml(b, index, live) {
     const open = b.open === true;
+    const lines = lineCount(String(b.text || "").trim());
     return (
       `<div class="think${live ? " live" : ""}${open ? " open" : ""}">` +
       `<button class="think-h" type="button" data-i="${index}" aria-expanded="${open}">` +
       `<span class="name">${live ? "thinking…" : "thinking"}</span>` +
+      (live || !lines ? "" : `<span class="meta">· ${lines}</span>`) +
       `</button>` +
       (open ? `<div class="think-t">${esc(b.text)}</div>` : "") +
       `</div>`
@@ -785,7 +804,15 @@
       const b = blocks[i];
       if (b.kind === "text") {
         if (!b.text) continue;
-        out += `<div class="md">${md(b.text)}</div>`;
+        // An answer longer than a screen is folded once it stops streaming;
+        // reading it starts with a tap, not with a scroll.
+        if (!msg.live && !b.open && isLongText(b.text)) {
+          out +=
+            `<div class="fold"><div class="md">${md(b.text)}</div>` +
+            `<button class="fold-h" type="button" data-i="${i}">more</button></div>`;
+        } else {
+          out += `<div class="md">${md(b.text)}</div>`;
+        }
       } else if (b.kind === "thinking") {
         if (!b.text) continue;
         out += thinkHtml(b, i, i === thinkingAt);
@@ -978,7 +1005,9 @@
     const phase = S.dead ? "idle" : S.streaming ? S.phase || "running" : "idle";
     const running = phase !== "idle";
 
-    const leftHtml = S.link
+    const leftHtml = S.dead
+      ? `<span class="status-dead">● pi exited</span>`
+      : S.link
       ? `<span class="status-cwd">${esc(shortenPath(S.cwd, 3))}</span>` +
       `<span class="status-ctx"><span class="sep">·</span><span class="ctx${window && pct > 70 ? " hot" : ""}">${ctx}</span></span>` +
       `<span class="status-rate"><span class="sep">·</span><span class="rate">${rate}</span></span>`
@@ -2133,7 +2162,11 @@
         if (last) schedule(last);
         updateStatus();
         source.close();
-        return push({ role: "note", tone: "err", text: `pi exited${rec.code != null ? ` (code ${rec.code})` : ""}` });
+        return push({
+          role: "note",
+          tone: "err",
+          text: `pi exited${rec.code != null ? ` (code ${rec.code})` : ""} — restart pib`,
+        });
       }
       default:
         return;
@@ -2444,11 +2477,13 @@
   }
 
   logEl.addEventListener("click", (event) => {
-    const head = event.target.closest(".think-h, .tool-h");
+    const head = event.target.closest(".think-h, .tool-h, .fold-h");
     if (!head) return;
     const msg = head.closest(".msg")?._msg;
     const b = msg && msg.blocks && msg.blocks[Number(head.dataset.i)];
-    if (!b || b.kind !== (head.classList.contains("think-h") ? "thinking" : "tool")) return;
+    if (!b) return;
+    const want = head.classList.contains("think-h") ? "thinking" : head.classList.contains("tool-h") ? "tool" : "text";
+    if (b.kind !== want) return;
     b.open = !b.open;
     schedule(msg);
   });

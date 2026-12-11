@@ -397,6 +397,10 @@ body {
   animation: pulse 1.6s ease-in-out infinite;
 }
 
+.think-h .meta {
+  color: var(--faint);
+}
+
 .think-h:hover .name {
   color: var(--fg);
 }
@@ -692,6 +696,35 @@ button.tool-h .tool-status {
 
 #status-left .status-link {
   color: var(--accent);
+}
+
+.status-dead {
+  color: var(--red);
+}
+
+/* A folded answer keeps its first screenful and fades it out; the word under
+   it is the whole control. */
+.fold .md {
+  max-height: 20em;
+  overflow: hidden;
+  mask-image: linear-gradient(180deg, #000 72%, transparent);
+}
+
+.fold-h {
+  display: block;
+  width: 100%;
+  padding: 0;
+  font-family: inherit;
+  font-size: 0.82em;
+  color: var(--dim);
+  text-align: left;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.fold-h:hover {
+  color: var(--fg);
 }
 
 .status-cwd {

@@ -36,7 +36,8 @@ served at `/manifest.webmanifest` with the current theme's color, so the system 
 screen match the desktop. On a phone, open the tailnet URL in Chrome and use *Add to Home screen*.
 
 `public/sw.js` exists only so the page stays installable; it caches nothing, because pib serves
-every asset with `cache-control: no-store` and the transcript arrives over SSE.
+every asset with `cache-control: no-store` and the transcript arrives over SSE. The manifest's
+colors are fixed rather than taken from the desktop theme: the splash screen belongs to the app.
 
 On a phone the viewport is told to resize with the keyboard (`interactive-widget=resizes-content`),
 so the composer rides above it instead of disappearing underneath, and the prompt field grows to
@@ -125,7 +126,9 @@ In menus: `↑`/`↓` move, `Enter` select, `Esc` close, `Tab` completes a slash
 
 ## Input
 
-Images can be pasted or dropped. They appear in the composer at their natural size, capped at
+Images can be pasted, dropped, or picked with the `+` next to the prompt (on a phone that is the
+system picker, and the only way to reach the camera or the gallery). They appear in the composer at
+their natural size, capped at
 `min(28vh, 300px)`; the attachment area is capped at `min(32vh, 340px)` and scrolls, so many images
 cannot grow the composer without bound. The prompt stops growing at five lines and scrolls; a pasted
 block over 12 lines becomes a `▤ N lines` tag. Enter sends, Shift+Enter breaks the line, and the

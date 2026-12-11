@@ -732,7 +732,8 @@ async function serveStatic(res, pathname) {
 }
 
 // Android installs the page as an app from this: its own icon and splash screen,
-// a standalone window, and the theme's color on the system bar.
+// a standalone window. The colors are fixed: the splash belongs to the app, not
+// to whichever theme the desktop happens to run.
 function serveManifest(res) {
   const body = JSON.stringify({
     id: "/",
@@ -743,8 +744,8 @@ function serveManifest(res) {
     start_url: "/",
     scope: "/",
     display: "standalone",
-    background_color: theme.bg,
-    theme_color: theme.bg,
+    background_color: "#121212",
+    theme_color: "#121212",
     icons: [
       { src: "/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
       { src: "/icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },

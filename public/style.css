@@ -825,8 +825,9 @@ body {
   }
 }
 
-/* Stop and send are the same box, so their glyphs sit on one line and the
-   row stays aligned when the prompt grows. */
+/* Attach, stop and send are the same box, so their glyphs sit on one line and
+   the row stays aligned when the prompt grows. */
+#attach,
 #stop,
 #send {
   flex: 0 0 auto;
@@ -843,9 +844,14 @@ body {
   line-height: 1;
 }
 
+#attach,
 #stop {
   color: var(--faint);
   cursor: pointer;
+}
+
+#attach:hover {
+  color: #fff;
 }
 
 #stop:hover {
@@ -869,6 +875,7 @@ body {
 }
 
 @media (pointer: coarse) {
+  #attach,
   #stop,
   #send {
     width: 2.2em;

@@ -9,6 +9,8 @@
   const input = $("input");
   const stopBtn = $("stop");
   const sendBtn = $("send");
+  const attachBtn = $("attach");
+  const fileInput = $("file");
   const jumpBtn = $("jump");
   const attachmentsEl = $("attachments");
   const caretEl = $("caret");
@@ -2160,6 +2162,13 @@
   document.addEventListener("click", () => setTimeout(updateCaret, 0));
   document.addEventListener("keyup", updateCaret);
   stopBtn.addEventListener("click", stop);
+  // A phone has no drop target: the picker is the only way to reach the camera
+  // or the gallery from here.
+  attachBtn.addEventListener("click", () => fileInput.click());
+  fileInput.addEventListener("change", () => {
+    for (const file of fileInput.files || []) addImage(file);
+    fileInput.value = "";
+  });
   sendBtn.addEventListener("click", () => {
     send();
     input.focus({ preventScroll: true });

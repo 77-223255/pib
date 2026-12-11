@@ -457,7 +457,8 @@ body {
   align-items: baseline;
   gap: 0.45em;
   width: 100%;
-  padding: 0;
+  /* The inset the tool bars use, so the words start in the same column. */
+  padding: 0 0 0 0.8em;
   font: inherit;
   color: inherit;
   text-align: left;

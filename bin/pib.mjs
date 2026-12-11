@@ -110,9 +110,11 @@ async function stop() {
   } catch {
     // already gone
   }
+  // Wait for the process itself, not for its port: the server stops listening
+  // the moment it gets the signal, while pi is still shutting down behind it.
   const deadline = Date.now() + 6000;
   while (Date.now() < deadline) {
-    if (!(await healthy(record.port))) break;
+    if (!isRunning(record.pid)) break;
     await sleep(120);
   }
   // Still alive after the grace period: force it down before dropping the record.
@@ -120,6 +122,8 @@ async function stop() {
     try {
       process.kill(record.pid, "SIGKILL");
     } catch {}
+    const hardStop = Date.now() + 1500;
+    while (Date.now() < hardStop && isRunning(record.pid)) await sleep(60);
   }
   rmSync(RECORD, { force: true });
   console.log(`pib: stopped ${record.url}  (${record.cwd})`);
@@ -146,9 +150,6 @@ async function healthBody(port) {
   }
 }
 
-async function healthy(port) {
-  return Boolean(await healthBody(port));
-}
 
 async function alive(record) {
   const body = await healthBody(record.port);

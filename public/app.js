@@ -655,15 +655,17 @@
     // Folded, a call is one bar and nothing else: the tool in its own hue and
     // its state. What it acted on is a detail, and details live behind the tap.
     return (
-      `<div class="tool${state}${open ? " open" : ""}" data-tool="${esc(name)}">` +
-      `<button class="tool-h" type="button" data-i="${index}" aria-expanded="${open}">` +
+      `<div class="card tool${state}${open ? " open" : ""}" data-tool="${esc(name)}" data-i="${index}">` +
+      `<button class="card-h tool-h" type="button" data-i="${index}" aria-expanded="${open}">` +
       `<span class="name">${esc(name)}</span>` +
       (open && target ? `<span class="args">${esc(target)}</span>` : "") +
-      `<span class="tool-status">${toolStatus(b)}</span>` +
+      `<span class="card-meta tool-status">${toolStatus(b)}</span>` +
       `</button>` +
       (open
-        ? body +
-          (b.images && b.images.length ? `<div class="tool-imgs">${imagesHtml(b.images)}</div>` : "")
+        ? `<div class="card-b"><div class="card-t">` +
+          body +
+          (b.images && b.images.length ? `<div class="tool-imgs">${imagesHtml(b.images)}</div>` : "") +
+          `</div></div>`
         : "") +
       toolWarnings(b) +
       `</div>`
@@ -688,17 +690,17 @@
     const open = b.open === true;
     const lines = lineCount(String(b.text || "").trim());
     return (
-      `<div class="think${live ? " live" : ""}${open ? " open" : ""}">` +
-      `<button class="think-h" type="button" data-i="${index}" aria-expanded="${open}">` +
+      `<div class="card think${live ? " live" : ""}${open ? " open" : ""}" data-i="${index}">` +
+      `<button class="card-h think-h" type="button" data-i="${index}" aria-expanded="${open}">` +
       `<span class="name">${live ? "thinking…" : "thinking"}</span>` +
       (live
         ? ""
-        : `<span class="think-status">` +
+        : `<span class="card-meta think-status">` +
           (b.durationMs == null ? "" : `<span class="meta dur">${fmtDur(b.durationMs)}</span>`) +
           (!lines ? "" : `<span class="meta lines">${lines}</span>`) +
           `</span>`) +
       `</button>` +
-      (open ? `<div class="think-t">${esc(b.text)}</div>` : "") +
+      (open ? `<div class="card-b"><div class="card-t">${esc(b.text)}</div></div>` : "") +
       `</div>`
     );
   }
@@ -710,14 +712,24 @@
       S.streaming && msg.live && S.phase === "thinking" ? lastIndexOfKind(msg.blocks, "thinking") : -1;
     const blocks = msg.blocks || [];
     let out = "";
+    // Consecutive cards are one deck: closed, they are stacked on top of each
+    // other with only a strip of every card showing, and a tap anywhere on the
+    // deck lays them out. Prose between them ends the deck.
+    let deck = "";
+    const closeDeck = () => {
+      if (!deck) return;
+      out += `<div class="deck${msg.deckOpen ? "" : " folded"}">${deck}</div>`;
+      deck = "";
+    };
     for (let i = 0; i < blocks.length; i++) {
       const b = blocks[i];
       if (b.kind === "text") {
         if (!b.text) continue;
+        closeDeck();
         out += `<div class="md">${md(b.text)}</div>`;
       } else if (b.kind === "thinking") {
         if (!b.text) continue;
-        out += thinkHtml(b, i, i === thinkingAt);
+        deck += thinkHtml(b, i, i === thinkingAt);
       } else if (b.kind === "tool") {
         // Tool results never mutate in place, so reference comparison is exact
         // and avoids re-escaping a large output on every streaming frame.
@@ -744,9 +756,10 @@
           b._cDetails = b.details;
           b._cImages = b.images;
         }
-        out += b._html;
+        deck += b._html;
       }
     }
+    closeDeck();
     if (!msg.live && msg.error) out += `<div class="note err">${esc(msg.error)}</div>`;
     else if (!msg.live && msg.stopReason === "length") out += `<div class="note">reply hit the output limit</div>`;
     return out;
@@ -790,6 +803,21 @@
       node._html = html;
       node.innerHTML = html;
       msg._bytes = html.length;
+      if (msg._unfold != null) {
+        const body = node.querySelector(`.card[data-i="${msg._unfold}"] .card-b`);
+        msg._unfold = null;
+        if (body) {
+          body.style.height = "0px";
+          requestAnimationFrame(() => {
+            body.style.transition = "height 190ms cubic-bezier(0.2, 0.7, 0.3, 1)";
+            body.style.height = body.scrollHeight + "px";
+            setTimeout(() => {
+              body.style.height = "";
+              body.style.transition = "";
+            }, 210);
+          });
+        }
+      }
     }
     // Highlighting is not part of the HTML: the last frame of a streaming
     // message can be byte-identical to the finished one, and this is the paint
@@ -2442,6 +2470,15 @@
   }
 
   logEl.addEventListener("click", (event) => {
+    const folded = event.target.closest(".deck.folded");
+    if (folded) {
+      const msg = folded.closest(".msg")?._msg;
+      if (msg) {
+        msg.deckOpen = true;
+        schedule(msg);
+        return;
+      }
+    }
     const img = event.target.closest("img");
     if (img && logEl.contains(img)) {
       openZoom(img.currentSrc || img.src);
@@ -2454,7 +2491,26 @@
     if (!b) return;
     const want = head.classList.contains("think-h") ? "thinking" : "tool";
     if (b.kind !== want) return;
-    b.open = !b.open;
+    // A card that closes shrinks first and is dropped after; a card that opens
+    // is drawn at full height by the next paint and folded back to nothing
+    // there, on the frame after, so the grow is animated.
+    if (b.open) {
+      const body = head.closest(".card")?.querySelector(".card-b");
+      b.open = false;
+      if (body) {
+        body.style.height = body.scrollHeight + "px";
+        body.style.transition = "height 150ms ease-in";
+        requestAnimationFrame(() => {
+          body.style.height = "0px";
+        });
+        setTimeout(() => schedule(msg), 155);
+        return;
+      }
+      schedule(msg);
+      return;
+    }
+    b.open = true;
+    msg._unfold = Number(head.dataset.i);
     schedule(msg);
   });
 

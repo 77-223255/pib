@@ -143,16 +143,18 @@ run is in progress. Delivery order and batching are pi's own (one steering messa
 default). Stopping (Esc / ■) clears the queue and puts its text back in the editor, so an
 interrupted queue does not start another run.
 
-`$...$` and `$$...$$` render with KaTeX. Code is highlighted with highlight.js. Every tool call is
-one block: while the tool runs the box takes that tool's own color (read blue, bash orange, edit
-violet, and so on), then the background turns green when it is done and red when it failed. Inside,
-tools get their own layout: bash (command and full output), read/write (highlighted source), edit
+`$...$` and `$$...$$` render with KaTeX. Code is highlighted with highlight.js. Thinking and every
+tool call is a card: a flat wash of that block's own colour, a dark lip under the bottom edge and a
+shadow that lifts it off the page. Thinking is the pink one; tools take a colour each (read blue,
+bash orange, edit and write green, search teal, web sky, codemode yellow) and turn red when they
+fail. Consecutive cards are dealt as one deck, stacked like a hand of cards: only a strip of each
+card shows, the card in front names itself, and a tap anywhere lays the hand out. In an open deck a
+tap unfolds one card's body — bash (command and full output), read/write (highlighted source), edit
 (coloured diff), codemode (highlighted script); other tools show their arguments and output. A
 command or path in the header is never cut with an ellipsis, it wraps. A running call says nothing
-there: its name pulses, the way a live thinking row does. Once it is done the right end says how
-long it took and how many lines it produced.
-Output is never cut: long output scrolls inside the block, and pi's truncation note still names the
-full-output file. Images and errors from tool results are shown in the same block.
+on the right where the numbers go; once it is done that end says how long it took and how many lines
+it produced. Output is never cut: long output scrolls inside the card, and pi's truncation note
+still names the full-output file. Images and errors from tool results are shown in the same card.
 
 ## Notes
 

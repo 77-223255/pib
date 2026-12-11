@@ -646,7 +646,7 @@
 
   // The meta line (running, duration, size) closes the block on the left,
   // the same place in every tool box.
-  function toolMeta(b) {
+  function toolStatus(b) {
     let out = "";
     if (b.running) out += `<span class="dur">running…</span>`;
     else if (b.durationMs != null) {
@@ -655,7 +655,7 @@
     }
     const lines = outputLines(b);
     if (lines > 1) out += `<span class="lines">${lines} lines</span>`;
-    return out ? `<div class="tool-foot">${out}</div>` : "";
+    return out;
   }
 
   function toolWarnings(b) {
@@ -708,7 +708,7 @@
   // back to a JSON argument block plus its output.
   const PLAIN_OUTPUT = new Set(["bash", "powershell", "grep", "find", "ls", "web_fetch", "web_search", "tool_search"]);
 
-  function toolHtml(b) {
+  function toolHtml(b, index) {
     const name = b.name || "tool";
     const args = b.args || {};
     const target = toolTarget(name, args);
@@ -726,15 +726,21 @@
       body = argsBlock + outputHtml(b);
     }
     const state = b.running ? " running" : b.isError ? " err" : " ok";
+    const open = b.open === true;
+    // Folded, a call is one bar: the tool in its own hue, what it acted on, and
+    // the state that used to sit in the footer — all on the bar itself.
     return (
-      `<div class="tool${state}" data-tool="${esc(name)}">` +
-      `<div class="tool-h"><span class="name">${esc(name)}</span>` +
+      `<div class="tool${state}${open ? " open" : ""}" data-tool="${esc(name)}">` +
+      `<button class="tool-h" type="button" data-i="${index}" aria-expanded="${open}">` +
+      `<span class="name">${esc(name)}</span>` +
       (target ? `<span class="args">${esc(target)}</span>` : "") +
-      `</div>` +
-      body +
+      `<span class="tool-status">${toolStatus(b)}</span>` +
+      `</button>` +
+      (open
+        ? body +
+          (b.images && b.images.length ? `<div class="tool-imgs">${imagesHtml(b.images)}</div>` : "")
+        : "") +
       toolWarnings(b) +
-      (b.images && b.images.length ? `<div class="tool-imgs">${imagesHtml(b.images)}</div>` : "") +
-      toolMeta(b) +
       `</div>`
     );
   }
@@ -805,6 +811,7 @@
         // and avoids re-escaping a large output on every streaming frame.
         if (
           !b._html ||
+          b._cOpen !== b.open ||
           b._cName !== b.name ||
           b._cArgs !== b.args ||
           b._cRunning !== b.running ||
@@ -814,7 +821,8 @@
           b._cDetails !== b.details ||
           b._cImages !== b.images
         ) {
-          b._html = toolHtml(b);
+          b._html = toolHtml(b, i);
+          b._cOpen = b.open;
           b._cName = b.name;
           b._cArgs = b.args;
           b._cRunning = b.running;
@@ -2416,11 +2424,11 @@
   }
 
   logEl.addEventListener("click", (event) => {
-    const head = event.target.closest(".think-h");
+    const head = event.target.closest(".think-h, .tool-h");
     if (!head) return;
     const msg = head.closest(".msg")?._msg;
     const b = msg && msg.blocks && msg.blocks[Number(head.dataset.i)];
-    if (!b || b.kind !== "thinking") return;
+    if (!b || b.kind !== (head.classList.contains("think-h") ? "thinking" : "tool")) return;
     b.open = !b.open;
     schedule(msg);
   });

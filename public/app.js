@@ -2205,7 +2205,47 @@
     }
   });
 
-  input.addEventListener("input", () => {
+  // What changed between two values, for edits that arrive without a paste
+  // event: some Android keyboards paste through the IME and the text simply
+  // appears in the field.
+  function insertedText(before, after) {
+    let head = 0;
+    const max = Math.min(before.length, after.length);
+    while (head < max && before[head] === after[head]) head++;
+    let tail = 0;
+    while (
+      tail < before.length - head &&
+      tail < after.length - head &&
+      before[before.length - 1 - tail] === after[after.length - 1 - tail]
+    ) {
+      tail++;
+    }
+    return { at: head, text: after.slice(head, after.length - tail) };
+  }
+
+  let beforeValue = null;
+  input.addEventListener("beforeinput", () => {
+    beforeValue = input.value;
+  });
+
+  input.addEventListener("input", (event) => {
+    const before = beforeValue;
+    beforeValue = null;
+    const undo = event.inputType === "historyUndo" || event.inputType === "historyRedo";
+    if (before != null && !undo) {
+      const ins = insertedText(before, input.value);
+      const lines = ins.text.split("\n").length;
+      if (ins.text.length > 2000 || lines > 12) {
+        // Same rule as the paste handler: a long block becomes a tag, not text.
+        input.value = before;
+        const at = Math.min(ins.at, before.length);
+        input.setSelectionRange(at, at);
+        S.blocks.push(ins.text);
+        renderTags();
+        grow();
+        return;
+      }
+    }
     grow();
     updateSlash();
   });

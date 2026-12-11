@@ -844,6 +844,7 @@
     if (html !== node._html) {
       node._html = html;
       node.innerHTML = html;
+      msg._bytes = html.length;
     }
     // Highlighting is not part of the HTML: the last frame of a streaming
     // message can be byte-identical to the finished one, and this is the paint
@@ -896,21 +897,22 @@
   }
 
   // Everything stays in S.messages (the session file has it all); only the
-  // newest nodes are kept in the page, so a long day does not turn the
-  // transcript into a thousand-element scroll.
-  const MAX_NODES = 400;
+  // newest part is kept in the page. The limit is the weight of the rendered
+  // HTML, not a message count: one pasted file is worth a hundred short turns.
+  const DOM_BUDGET = 1500 * 1000;
+  const DOM_KEEP = 30;
 
   function trimTranscript() {
-    let over = S.messages.filter((m) => m._node).length - MAX_NODES;
-    if (over <= 0) return;
-    for (const m of S.messages) {
-      if (over <= 0) break;
-      if (!m._node) continue;
+    const live = S.messages.filter((m) => m._node);
+    let total = live.reduce((n, m) => n + (m._bytes || 0), 0);
+    let cut = 0;
+    while (total > DOM_BUDGET && live.length - cut > DOM_KEEP) {
+      const m = live[cut++];
+      total -= m._bytes || 0;
       m._node.remove();
       m._node = null;
-      over -= 1;
     }
-    if (!transcript._cut) {
+    if (cut && !transcript._cut) {
       const note = document.createElement("div");
       note.className = "msg";
       note.innerHTML = `<div class="note">earlier messages are in the session file</div>`;

@@ -10,6 +10,7 @@
   --syn-yellow: #ffd166;
   --syn-red: #ff7b72;
   --syn-pink: #ff9ecb;
+  --attach-size: 1.5em;
   --syn-text: #e6edf3;
   --syn-subtext: #c9d1d9;
   --syn-overlay: #9198a1;
@@ -708,6 +709,13 @@ body {
   100% { color: #ff5f56; }
 }
 
+/* Thumbnails and paste tags line up with the text of the prompt, not with the
+   `+` beside it: whatever is being composed stays in one column. */
+#attachments,
+#tags {
+  margin-left: calc(var(--attach-size) + 9px);
+}
+
 #attachments {
   display: flex;
   flex-direction: column;
@@ -820,9 +828,12 @@ body {
   #input {
     /* Chrome on Android zooms the page when a field under 16px gets focus. */
     font-size: max(1em, 16px);
-    /* The drawn caret is hidden here; the browser's own one follows the IME. */
-    caret-color: var(--syn-sky);
   }
+}
+
+/* Only while a composition is open does the native caret stand in. */
+#input.composing {
+  caret-color: var(--syn-sky);
 }
 
 /* Attach, stop and send are the same box, so their glyphs sit on one line and
@@ -842,6 +853,12 @@ body {
   background: none;
   font: inherit;
   line-height: 1;
+}
+
+#attach {
+  /* Smaller than the run controls: it is an icon, not an action. */
+  width: var(--attach-size);
+  height: var(--attach-size);
 }
 
 #attach,
@@ -880,7 +897,9 @@ body {
 }
 
 @media (pointer: coarse) {
-  #attach,
+  :root {
+    --attach-size: 2em;
+  }
   #stop,
   #send {
     width: 2.2em;

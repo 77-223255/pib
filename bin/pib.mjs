@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // pib — open the pib web page, or stop it. That is the whole CLI.
 import { spawn } from "node:child_process";
-import { closeSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -51,7 +51,12 @@ async function open() {
 
   const root = path.parse(process.cwd()).root;
   const cwd = process.cwd() === root ? homedir() : process.cwd();
+  const taken = await healthBody(BASE_PORT);
   const port = await freePort(BASE_PORT);
+  if (port !== BASE_PORT && taken) {
+    console.error(`pib: port ${BASE_PORT} is already serving ${taken.cwd}`);
+    console.error(`pib: this one is on ${port}; the phone URL still points at ${BASE_PORT}`);
+  }
   mkdirSync(CACHE, { recursive: true });
   const fd = openSync(LOG, "a");
   const child = spawn(process.execPath, [SERVER, "--cwd", cwd, "--port", String(port)], {
@@ -69,7 +74,8 @@ async function open() {
     // Only adopt the child we started: another pib may own this port.
     if (h && h.pid === child.pid) {
       const startedAt = new Date().toISOString();
-      writeFileSync(RECORD, JSON.stringify({ pid: child.pid, port, url, cwd, startedAt }));
+      writeFileSync(RECORD + ".tmp", JSON.stringify({ pid: child.pid, port, url, cwd, startedAt }));
+      renameSync(RECORD + ".tmp", RECORD);
       console.log(`pib: ${url}  (${cwd})`);
       openBrowser(url);
       return;
@@ -94,30 +100,40 @@ async function stop() {
     console.log("pib: not running");
     return;
   }
-  if (!(await alive(record))) {
+  const live = await liveRecord(record);
+  if (!live) {
     rmSync(RECORD, { force: true });
     console.log("pib: not running");
     return;
   }
   try {
-    process.kill(record.pid, "SIGTERM");
+    // The server is spawned detached, so it is the leader of a group that also
+    // holds pi and whatever pi is running; SIGKILL on the leader alone orphans
+    // them and the next `pib` starts a second agent in the same directory.
+    process.kill(-live.pid, "SIGTERM");
   } catch {
-    // already gone
+    try {
+      process.kill(live.pid, "SIGTERM");
+    } catch {}
   }
   // Wait for the process itself, not for its port: the server stops listening
   // the moment it gets the signal, while pi is still shutting down behind it.
   const deadline = Date.now() + 6000;
   while (Date.now() < deadline) {
-    if (!isRunning(record.pid)) break;
+    if (!isRunning(live.pid)) break;
     await sleep(120);
   }
   // Still alive after the grace period: force it down before dropping the record.
-  if (isRunning(record.pid)) {
+  if (isRunning(live.pid)) {
     try {
-      process.kill(record.pid, "SIGKILL");
-    } catch {}
+      process.kill(-live.pid, "SIGKILL");
+    } catch {
+      try {
+        process.kill(live.pid, "SIGKILL");
+      } catch {}
+    }
     const hardStop = Date.now() + 1500;
-    while (Date.now() < hardStop && isRunning(record.pid)) await sleep(60);
+    while (Date.now() < hardStop && isRunning(live.pid)) await sleep(60);
   }
   rmSync(RECORD, { force: true });
   console.log(`pib: stopped ${record.url}  (${record.cwd})`);
@@ -145,9 +161,21 @@ async function healthBody(port) {
 }
 
 
+// The pid changes whenever the server is restarted by hand, so identity is the
+// working directory, not the number. A single 800 ms timeout on a busy machine
+// used to declare a healthy server dead and start a second one beside it.
 async function alive(record) {
+  for (let i = 0; i < 3; i++) {
+    const body = await healthBody(record.port);
+    if (body && body.cwd === record.cwd) return true;
+    await sleep(400);
+  }
+  return false;
+}
+
+async function liveRecord(record) {
   const body = await healthBody(record.port);
-  return Boolean(body && body.pid === record.pid);
+  return body && body.cwd === record.cwd ? { ...record, pid: body.pid } : null;
 }
 
 function isRunning(pid) {

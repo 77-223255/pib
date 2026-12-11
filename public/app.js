@@ -2155,30 +2155,6 @@
 
   input.addEventListener("keydown", (e) => {
     if (e.isComposing || e.keyCode === 229) return;
-    if (C.open) {
-      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-        e.preventDefault();
-        e.stopPropagation();
-        moveSlash(e.key === "ArrowDown" ? 1 : -1);
-        return;
-      }
-      if (e.key === "Tab") {
-        e.preventDefault();
-        completeSlash();
-        return;
-      }
-      if (e.key === "Enter") {
-        e.preventDefault();
-        runSlash();
-        return;
-      }
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        closeSlash();
-        return;
-      }
-    }
     if (e.key === "Backspace" && !input.value && S.images.length) {
       e.preventDefault();
       S.images.pop();
@@ -2288,76 +2264,89 @@
     input.focus({ preventScroll: true });
   });
 
+  // One keyboard for all three panels: whichever is open gets the keys, and
+  // nothing else does.
   document.addEventListener(
     "keydown",
     (e) => {
-      if (!P.open) return;
-      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-        e.preventDefault();
-        e.stopPropagation();
-        movePicker(e.key === "ArrowDown" ? 1 : -1);
-      } else if (e.key === "Enter") {
-        e.preventDefault();
-        e.stopPropagation();
-        choosePicker();
-      } else if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        closePicker();
-      }
-    },
-    true,
-  );
-
-  document.addEventListener(
-    "keydown",
-    (e) => {
-      if (!R.open) return;
-      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-        e.preventDefault();
-        e.stopPropagation();
-        moveResume(e.key === "ArrowDown" ? 1 : -1);
-      } else if (e.key === "Enter") {
-        e.preventDefault();
-        e.stopPropagation();
-        chooseResume();
-      } else if (e.key === "Tab") {
-        e.preventDefault();
-        e.stopPropagation();
-        R.scope = R.scope === "all" ? "cwd" : "all";
-        R.pendingDelete = null;
-        applyResumeFilter();
-        renderResume();
-      } else if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        if (R.pendingDelete) {
-          R.pendingDelete = null;
-          renderResume();
-        } else {
-          closeResume();
+      if (e.isComposing || e.keyCode === 229) return;
+      const up = e.key === "ArrowUp";
+      const down = e.key === "ArrowDown";
+      if (C.open) {
+        if (up || down) {
+          e.preventDefault();
+          e.stopPropagation();
+          moveSlash(down ? 1 : -1);
+        } else if (e.key === "Tab") {
+          e.preventDefault();
+          completeSlash();
+        } else if (e.key === "Enter") {
+          e.preventDefault();
+          e.stopPropagation();
+          runSlash();
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          closeSlash();
         }
-      } else if ((e.key === "d" || e.key === "D") && (e.ctrlKey || e.metaKey)) {
+        return;
+      }
+      if (P.open) {
+        if (up || down) {
+          e.preventDefault();
+          e.stopPropagation();
+          movePicker(down ? 1 : -1);
+        } else if (e.key === "Enter") {
+          e.preventDefault();
+          e.stopPropagation();
+          choosePicker();
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          closePicker();
+        }
+        return;
+      }
+      if (R.open) {
+        if (up || down) {
+          e.preventDefault();
+          e.stopPropagation();
+          moveResume(down ? 1 : -1);
+        } else if (e.key === "Enter") {
+          e.preventDefault();
+          e.stopPropagation();
+          chooseResume();
+        } else if (e.key === "Tab") {
+          e.preventDefault();
+          e.stopPropagation();
+          R.scope = R.scope === "all" ? "cwd" : "all";
+          R.pendingDelete = null;
+          applyResumeFilter();
+          renderResume();
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          if (R.pendingDelete) {
+            R.pendingDelete = null;
+            renderResume();
+          } else {
+            closeResume();
+          }
+        } else if ((e.key === "d" || e.key === "D") && (e.ctrlKey || e.metaKey)) {
+          e.preventDefault();
+          e.stopPropagation();
+          deleteResume();
+        }
+        return;
+      }
+      // Esc stops a run when no panel is open.
+      if (e.key === "Escape" && S.streaming) {
         e.preventDefault();
-        e.stopPropagation();
-        deleteResume();
+        stop();
       }
     },
     true,
   );
-
-  document.addEventListener("keydown", (e) => {
-    if (e.key !== "Escape" || R.open || P.open) return;
-    if (C.open) {
-      e.preventDefault();
-      closeSlash();
-      return;
-    }
-    if (S.streaming) {
-      e.preventDefault();
-      stop();
-    }
-  });
 
   document.addEventListener("mouseup", (e) => {
     if (R.open || C.open || P.open) return;

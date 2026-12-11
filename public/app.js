@@ -31,7 +31,6 @@
 
   const S = {
     messages: [],
-    nodes: [],
     streaming: false,
     dead: false,
     model: null,
@@ -821,7 +820,7 @@
     }
   }
 
-  function paint(node, msg, isLast) {
+  function paint(node, msg) {
     node._msg = msg;
     if (msg.role === "user") {
       node.innerHTML =
@@ -838,7 +837,7 @@
         (msg.images && msg.images.length ? `<div class="msg-imgs">${imagesHtml(msg.images)}</div>` : "") +
         `</div>`;
     } else {
-      node.innerHTML = assistantHtml(msg, isLast);
+      node.innerHTML = assistantHtml(msg);
     }
     if (msg.role !== "assistant" || !msg.live) highlightIn(node);
   }
@@ -860,7 +859,7 @@
     const pinned = stick;
     for (const msg of dirty) {
       const i = S.messages.indexOf(msg);
-      if (i >= 0) paint(S.nodes[i], msg, i === S.messages.length - 1);
+      if (msg._node) paint(msg._node, msg);
     }
     dirty.clear();
     if (S.streaming) updateStatus();
@@ -893,9 +892,9 @@
     const node = document.createElement("div");
     node.className = "msg";
     transcript.appendChild(node);
+    msg._node = node;
     S.messages.push(msg);
-    S.nodes.push(node);
-    paint(node, msg, true);
+    paint(node, msg);
     if (pinned) pinBottom();
     return msg;
   }
@@ -904,22 +903,21 @@
     const i = S.messages.indexOf(msg);
     if (i < 0) return;
     S.messages.splice(i, 1);
-    const node = S.nodes.splice(i, 1)[0];
-    if (node) node.remove();
+    if (msg._node) msg._node.remove();
+    msg._node = null;
   }
 
   function renderAll() {
     transcript.innerHTML = "";
-    S.nodes = [];
     const frag = document.createDocumentFragment();
-    for (const _ of S.messages) {
+    for (const msg of S.messages) {
       const node = document.createElement("div");
       node.className = "msg";
+      msg._node = node;
       frag.appendChild(node);
-      S.nodes.push(node);
+      paint(node, msg);
     }
     transcript.appendChild(frag);
-    S.messages.forEach((m, i) => paint(S.nodes[i], m, i === S.messages.length - 1));
     renderQueued();
     pinBottom();
     updateJump();

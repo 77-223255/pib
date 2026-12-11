@@ -2414,6 +2414,7 @@
   let source = null;
   let retry = 1000;
   let retryTimer = 0;
+  let watchdog = 0;
 
   function connect() {
     clearTimeout(retryTimer);
@@ -2424,6 +2425,13 @@
         S.link = true;
         updateStatus();
       }
+      // A socket can open onto a path that never delivers: on a phone that is
+      // a tailnet route that silently drops the handshake. Say so and retry
+      // instead of sitting on "connecting…" forever.
+      clearTimeout(watchdog);
+      watchdog = setTimeout(() => {
+        if (!S.ready && !source._dead) source.onerror();
+      }, 8000);
     };
     source.onmessage = (event) => {
       let rec;
@@ -2439,6 +2447,7 @@
       // must not swallow the loop.
       if (source._dead) return;
       source._dead = true;
+      clearTimeout(watchdog);
       S.link = false;
       updateStatus();
       source.close();

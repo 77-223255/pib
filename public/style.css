@@ -78,6 +78,7 @@ body {
   flex: 1 1 auto;
   overflow-y: auto;
   overflow-x: hidden;
+  touch-action: pan-y;
   /* Standalone, a pull past the top would reload the page and drop the stream. */
   overscroll-behavior-y: contain;
 }
@@ -385,8 +386,13 @@ body {
 }
 
 .md img,
-.msg-img {
+.msg-img,
+.tool-imgs img {
   cursor: zoom-in;
+  /* A drag or a long-press on an image turns a scroll into a browser gesture. */
+  -webkit-user-drag: none;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 
 .md img {
@@ -1003,7 +1009,7 @@ button.tool-h .tool-status {
   transform: translateX(-50%);
   border: 0;
   background: none;
-  color: #fff;
+  color: rgb(255 255 255 / 78%);
   font: inherit;
   font-size: 1.15rem;
   line-height: 1.2;
@@ -1012,7 +1018,10 @@ button.tool-h .tool-status {
 }
 
 #jump:hover {
-  color: var(--accent);
+  color: #fff;
+  text-shadow:
+    0 0 4px var(--bg),
+    0 0 10px rgb(255 255 255 / 45%);
 }
 
 /* ----- slash completion ----- */

@@ -80,8 +80,14 @@ function readFont() {
   }
 }
 
-const MONO = readFont() || "JetBrainsMono Nerd Font";
-const FONT_STACK = `"${MONO}", ui-monospace, SFMono-Regular, Menlo, monospace`;
+// fontconfig is the source of truth: `omarchy font set` rewrites its config, and
+// a reload of this page should pick the new monospace up without a restart.
+function readFontStack() {
+  return `"${readFont() || "JetBrainsMono Nerd Font"}", ui-monospace, SFMono-Regular, Menlo, monospace`;
+}
+
+let mono = readFontStack();
+theme = { ...theme, mono };
 
 try {
   const stateDir = path.dirname(THEME_DIR);
@@ -89,12 +95,27 @@ try {
   watch(stateDir, { persistent: false }, () => {
     clearTimeout(timer);
     timer = setTimeout(() => {
-      const next = themeFrom(readColors());
+      const next = { ...themeFrom(readColors()), mono };
       if (JSON.stringify(next) !== JSON.stringify(theme)) {
         theme = next;
         broadcast({ type: "theme", theme });
       }
     }, 120);
+  });
+} catch {}
+
+try {
+  const fontDir = path.join(homedir(), ".config/fontconfig");
+  let timer = null;
+  watch(fontDir, { persistent: false }, () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      const next = readFontStack();
+      if (next === mono) return;
+      mono = next;
+      theme = { ...theme, mono };
+      broadcast({ type: "theme", theme });
+    }, 200);
   });
 } catch {}
 
@@ -709,7 +730,7 @@ function injectTheme(html) {
   --bg:${theme.bg};--bg-deep:${theme.bgDeep};--bg-raised:${theme.bgRaised};
   --fg:${theme.fg};--dim:${theme.dim};--faint:${theme.faint};
   --accent:${theme.accent};--sel:${theme.sel};--red:${theme.red};--green:${theme.green};
-  --mono:${FONT_STACK};
+  --mono:${theme.mono};
 }`;
   return html.replace("/* THEME */", vars);
 }

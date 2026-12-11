@@ -100,8 +100,11 @@ full-output file. Images, durations and errors from tool results are shown in th
   home directory or `/tmp` through `/api/media`. Data URLs work too.
 - Sessions are pi's own, under `~/.pi/agent/sessions`.
 - Theme colors come from the current Omarchy theme (`colors.toml`); the font from `omarchy font
-  current`. Context usage is grey, and red above 70% of the window. The tok/s readout is always
-  there; below 900px wide, the context keeps just its percentage and the rate drops the `t/s`.
+  current`, which reads fontconfig. Both follow the desktop live: a new theme or font reaches the
+  open page without a restart. Every size is in `rem`, so the browser's own font-size setting
+  scales the whole UI (rem and em; KaTeX keeps its own math fonts).
+- Context usage is grey, and red above 70% of the window. The tok/s readout is always there; below
+  900px wide, the context keeps just its percentage and the rate drops the `t/s`.
 - The model name is the run indicator: while the agent works or thinks it breathes through the
   seven rainbow hues, and while it outputs text each character steps through them as a
   per-character marquee. Idle, it is plain grey again.

@@ -991,6 +991,7 @@
       "--brown": t.brown,
     };
     for (const [k, v] of Object.entries(map)) if (hex(v)) root.setProperty(k, v);
+    if (t.mono) root.setProperty("--mono", t.mono);
     let meta = document.querySelector('meta[name="theme-color"]');
     if (!meta) {
       meta = document.createElement("meta");

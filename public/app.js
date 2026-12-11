@@ -819,6 +819,8 @@
     return header.getBoundingClientRect().height + parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
   }
 
+  let folds = 0;
+
   // Closing animates the row that is still on screen, then asks for the paint
   // that will drop the body: the other way round there is nothing left to
   // animate. Ease-out, no spring — a fold that bounces open again would read
@@ -828,6 +830,13 @@
     const to = foldedHeight(el);
     if (!el.isConnected || Math.abs(from - to) < 2) return done();
     el.style.overflow = "hidden";
+    // `contain: paint` keeps the fading body inside the shrinking box: an
+    // opacity animation promotes its content to a layer of its own, and a
+    // promoted layer is what escapes an `overflow: hidden` clip.
+    el.style.contain = "paint";
+    // The page shorts itself by the row's height as it folds. Let the browser
+    // re-anchor the scroll and it lands somewhere else, in steps.
+    if (folds++ === 0) logEl.style.overflowAnchor = "none";
     // `fill: forwards` keeps the row at the folded height until the paint
     // replaces it. Without it the height reverts to auto the instant the
     // animation ends, and the body — already transparent — flashes a full row
@@ -847,6 +856,7 @@
     const finish = () => {
       if (fired) return;
       fired = true;
+      if (--folds === 0) logEl.style.overflowAnchor = "";
       done();
     };
     anim.onfinish = finish;
@@ -854,6 +864,12 @@
   }
 
   function paint(node, msg) {
+    // A fold runs on the row that is on screen, so a repaint during those
+    // 180ms would replace the row and cut the animation in half — the row
+    // would stall and then jump. The paint is rebuilt from the message, not
+    // from the DOM, so skipping a frame loses nothing: the fold's own paint
+    // brings the transcript up to date when it ends.
+    if (msg._folding) return;
     node._msg = msg;
     let html;
     if (msg.role === "user") {
@@ -2641,8 +2657,10 @@
     if (row && !reduced()) {
       if (wasOpen) {
         // Closing folds the row that is still here, then paints it away at
-        // once: waiting for the throttle would leave the folded row on screen.
+        // once. Paints are held for the length of the fold (see paint()).
+        msg._folding = true;
         foldRow(row, () => {
+          msg._folding = false;
           if (msg._node) paint(msg._node, msg);
           if (stick && !scrolling()) pinBottom(true);
           updateJump();

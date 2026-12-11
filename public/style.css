@@ -722,18 +722,16 @@ button.tool-h .tool-status {
   background: var(--syn-red);
 }
 
-/* Running: the line itself becomes a wave travelling towards the fill point. */
-#progress.live #progress-bar {
-  background: none;
-}
-
+/* Running: the filled part is drawn as a ribbon whose edges are a sine, so the
+   line undulates and the track underneath cannot show through it. Idle, it is
+   the plain two-pixel line. */
 #progress-wave {
   position: absolute;
-  top: -3px;
+  top: -2px;
   left: 0;
-  height: 8px;
-  overflow: hidden;
+  height: 6px;
   color: var(--syn-green);
+  pointer-events: none;
 }
 
 #progress.warn #progress-wave {
@@ -746,13 +744,6 @@ button.tool-h .tool-status {
 
 #progress-wave svg {
   display: block;
-  animation: wave 1.1s linear infinite;
-}
-
-@keyframes wave {
-  to {
-    transform: translateX(-32px);
-  }
 }
 
 #composer .wrap {
@@ -996,22 +987,23 @@ button.tool-h .tool-status {
 
 /* ----- jump to latest ----- */
 
-/* The whole strip is the click target; its only content is a white arrow. */
+/* One arrow, floating at the top of the screen while the reader is away from
+   the newest line. */
 #jump {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 100%;
-  width: 100%;
-  padding: 5px var(--pad);
-  border: 0;
-  border-top: 1px solid var(--sel);
-  background: var(--bg-raised);
+  position: fixed;
+  top: max(10px, env(safe-area-inset-top, 0px));
+  left: 50%;
+  z-index: 5;
+  width: 2.2em;
+  height: 2.2em;
+  padding: 0;
+  transform: translateX(-50%);
+  border: 1px solid var(--sel);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--bg-raised) 88%, transparent);
   color: #fff;
   font: inherit;
-  font-size: 0.85rem;
-  line-height: 1.5;
-  text-align: center;
+  line-height: 1;
   cursor: pointer;
 }
 

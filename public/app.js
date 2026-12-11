@@ -15,11 +15,19 @@
   const progressBar = $("progress-bar");
   const progressWave = $("progress-wave");
 
-  // One period of a sine, repeated far enough to slide without a seam.
-  {
-    let d = "M0 4";
-    for (let x = 0; x < 4000; x += 32) d += ` Q${x + 8} 0 ${x + 16} 4 T${x + 32} 4`;
-    progressWave.querySelector("path").setAttribute("d", d);
+  // A ribbon whose edges are one sine wave: drawn as wide as the filled part,
+  // so its head is where the context is and no track shows through it.
+  function drawWave(px) {
+    const mid = 3;
+    const amp = 1.5;
+    const len = 40;
+    const y = (x) => (mid + amp * Math.sin((x / len) * Math.PI * 2)).toFixed(2);
+    let d = `M0 ${mid}`;
+    for (let x = 0; x <= px; x += 4) d += ` L${x} ${y(x)}`;
+    for (let x = px; x >= 0; x -= 4) d += ` L${x} ${(mid * 2 - Number(y(x))).toFixed(2)}`;
+    const svg = progressWave.querySelector("svg");
+    svg.setAttribute("width", px);
+    progressWave.querySelector("path").setAttribute("d", d + " Z");
   }
   const zoom = $("zoom");
   const zoomImg = $("zoom-img");
@@ -951,9 +959,11 @@
       progress.className = level + (live ? " live" : "");
     }
     if (progressWave.hidden === live) progressWave.hidden = !live;
-    if (progressWave._pct !== meter) {
-      progressWave._pct = meter;
-      progressWave.style.width = pct ? meter + "%" : "0";
+    const fillPx = live ? Math.round((progress.clientWidth * pct) / 100) : 0;
+    if (progressWave._px !== fillPx) {
+      progressWave._px = fillPx;
+      progressWave.style.width = fillPx + "px";
+      drawWave(fillPx);
     }
     const think = S.thinking || "";
     const phase = S.streaming ? S.phase || "running" : "idle";

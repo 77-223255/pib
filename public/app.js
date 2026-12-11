@@ -1109,6 +1109,16 @@
     if (row) row.scrollIntoView({ block: "nearest" });
   }
 
+  // Typing is still the fast path, but a phone can also just tap the command.
+  slashList.addEventListener("click", (event) => {
+    const row = event.target.closest(".slash-row");
+    if (!row) return;
+    const index = Array.prototype.indexOf.call(slashList.children, row);
+    if (index < 0 || index >= C.items.length) return;
+    C.index = index;
+    runSlash();
+  });
+
   function closeSlash() {
     C.open = false;
     updateJump();

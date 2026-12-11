@@ -314,15 +314,6 @@
           error: m.errorMessage || "",
           stopReason: m.stopReason || "",
         });
-      } else if (m.role === "bashExecution") {
-        out.push({
-          role: "bash",
-          command: m.command || "",
-          output: m.output || "",
-          exitCode: m.exitCode,
-          cancelled: Boolean(m.cancelled),
-          truncated: Boolean(m.truncated),
-        });
       } else if (m.role === "custom") {
         if (m.display !== false) {
           out.push({ role: "custom", label: m.customType || "custom", text: textOf(m.content), images: imagesOf(m.content) });
@@ -742,26 +733,7 @@
     );
   }
 
-  function bashHtml(m) {
-    const exit = typeof m.exitCode === "number" ? m.exitCode : null;
-    const text = outText(m.output || "");
-    const state = m.cancelled || (exit != null && exit !== 0) ? " err" : " ok";
-    const lines = lineCount(text);
-    const foot =
-      (exit != null && exit !== 0 ? `<span class="exit">exit ${exit}</span>` : "") +
-      (m.cancelled ? `<span class="exit">cancelled</span>` : "") +
-      (lines > 1 ? `<span class="lines">${lines}</span>` : "");
-    return (
-      `<div class="tool${state}" data-tool="shell">` +
-      `<div class="tool-h"><span class="name">shell</span>` +
-      (m.command ? `<span class="args">${esc(oneLine(m.command))}</span>` : "") +
-      `</div>` +
-      (text ? `<pre class="tool-o">${esc(text)}</pre>` : "") +
-      (m.truncated ? `<div class="tool-warn">truncated</div>` : "") +
-      (foot ? `<div class="tool-foot">${foot}</div>` : "") +
-      `</div>`
-    );
-  }
+
 
   // Thinking is a state, not prose: one line saying that it is thinking, how
   // long it thought, and — only if asked — the text itself. The rail on the
@@ -859,8 +831,6 @@
         `</div></div>`;
     } else if (msg.role === "note") {
       node.innerHTML = `<div class="note${msg.tone === "err" ? " err" : ""}">${esc(msg.text)}</div>`;
-    } else if (msg.role === "bash") {
-      node.innerHTML = bashHtml(msg);
     } else if (msg.role === "summary" || msg.role === "custom") {
       node.innerHTML =
         `<div class="note ${msg.role}"><span class="note-label">${esc(msg.label)}</span>` +
@@ -1314,7 +1284,6 @@
     if (isQueued) {
       queued = { text, images: images.map((img) => img.url), awaiting: true };
       S.pending.push(queued);
-      S.queued = S.pending.length;
       renderQueued();
       updateStatus();
       pinBottom();
@@ -1335,7 +1304,6 @@
       if (queued) {
         const i = S.pending.indexOf(queued);
         if (i >= 0) S.pending.splice(i, 1);
-        S.queued = S.pending.length;
         renderQueued();
         updateStatus();
         return;
@@ -1412,7 +1380,6 @@
     }
     for (const q of pool) if (q.awaiting) next.push(q);
     S.pending = next;
-    S.queued = next.length;
     renderQueued();
   }
 
@@ -1425,7 +1392,6 @@
     source.close();
     S.streaming = false;
     S.pending = [];
-    S.queued = 0;
     renderQueued();
     input.disabled = true;
     input.blur();
@@ -1445,7 +1411,6 @@
       for (const q of S.pending) if (q.awaiting && !cleared.includes(q.text)) cleared.push(q.text);
       if (cleared.length) restoreToEditor(cleared);
       S.pending = [];
-      S.queued = 0;
       renderQueued();
       updateStatus();
     } catch {}
@@ -1931,7 +1896,6 @@
       const idx = S.pending.findIndex((q) => q.text === text);
       if (idx >= 0) {
         const delivered = S.pending.splice(idx, 1)[0];
-        S.queued = S.pending.length;
         renderQueued();
         // We may already show this prompt: the server and the page can disagree
         // about whether a run is in progress, so a steer can come back as a
@@ -2110,7 +2074,6 @@
         S.streaming = false;
         S.phase = "idle";
         S.turn = null;
-        S.queued = 0;
         S.pending = [];
         S.pendingUsers = [];
         renderQueued();
@@ -2161,7 +2124,6 @@
         S.phase = "idle";
         S.pending = [];
         S.pendingUsers = [];
-        S.queued = 0;
         renderQueued();
         const last = S.messages[S.messages.length - 1];
         for (const m of S.messages) m.live = false;

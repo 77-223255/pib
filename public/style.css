@@ -516,20 +516,6 @@ button.tool-h .tool-status {
   padding: 0.28em 0.8em;
 }
 
-.tool-foot {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.7em;
-  margin-top: 0.35em;
-  color: color-mix(in srgb, var(--fg) 58%, var(--bg));
-  font-size: 0.78em;
-  line-height: 1.4;
-}
-
-.tool .exit {
-  color: var(--fg);
-}
-
 .tool .dur {
   color: var(--fg);
 }

@@ -106,10 +106,6 @@
     return stripAnsi(text).replace(/\r\n?/g, "\n").replace(/\s+$/, "");
   }
 
-  function lineCount(text) {
-    return text ? text.split("\n").length : 0;
-  }
-
   // pi appends a footer naming the full-output file; the box header already shows it.
   function stripTruncationFooter(text, details) {
     const truncation = details && details.truncation;
@@ -640,10 +636,6 @@
     return text ? copyBlock(`<pre class="tool-o">${esc(text)}</pre>`, "") : "";
   }
 
-  function outputLines(b) {
-    return lineCount(cleanOutput(b.output, b.details));
-  }
-
   // The meta line (running, duration, size) closes the block on the left,
   // the same place in every tool box.
   function toolStatus(b) {
@@ -653,8 +645,6 @@
       const d = b.durationMs >= 1000 ? (b.durationMs / 1000).toFixed(1) + "s" : Math.round(b.durationMs) + "ms";
       out += `<span class="dur">${d}</span>`;
     }
-    const lines = outputLines(b);
-    if (lines > 1) out += `<span class="lines">${lines} lines</span>`;
     return out;
   }
 
@@ -748,12 +738,10 @@
   function bashHtml(m) {
     const exit = typeof m.exitCode === "number" ? m.exitCode : null;
     const text = outText(m.output || "");
-    const lines = lineCount(text);
     const state = m.cancelled || (exit != null && exit !== 0) ? " err" : " ok";
     const foot =
       (exit != null && exit !== 0 ? `<span class="exit">exit ${exit}</span>` : "") +
-      (m.cancelled ? `<span class="exit">cancelled</span>` : "") +
-      (lines > 1 ? `<span class="lines">${lines} lines</span>` : "");
+      (m.cancelled ? `<span class="exit">cancelled</span>` : "");
     return (
       `<div class="tool${state}" data-tool="shell">` +
       `<div class="tool-h"><span class="name">shell</span>` +
@@ -776,12 +764,10 @@
 
   function thinkHtml(b, index, live) {
     const open = b.open === true;
-    const lines = lineCount(String(b.text || "").trim());
     return (
       `<div class="think${live ? " live" : ""}${open ? " open" : ""}">` +
       `<button class="think-h" type="button" data-i="${index}" aria-expanded="${open}">` +
       `<span class="name">${live ? "thinking…" : "thinking"}</span>` +
-      (live || !lines ? "" : `<span class="meta">· ${lines} ${lines === 1 ? "line" : "lines"}</span>`) +
       `</button>` +
       (open ? `<div class="think-t">${esc(b.text)}</div>` : "") +
       `</div>`

@@ -453,8 +453,14 @@ body {
 }
 
 .tool.err {
-  background: color-mix(in srgb, var(--syn-red) 28%, var(--bg));
-  background: hsl(from var(--syn-red) h calc(s * 0.7) 22%);
+  /* Same weight as a finished call, so a failed one is dark like the rest and
+     carries its state in the name instead of a bright block. */
+  background: color-mix(in srgb, var(--syn-red) 20%, var(--bg));
+  background: hsl(from var(--syn-red) h calc(s * 0.35) 13%);
+}
+
+.tool.err .name {
+  color: var(--syn-red);
 }
 
 .tool[data-tool="read"] {

@@ -809,14 +809,20 @@
 
   const HEAD = ".tool-h, .think-h";
 
-  // How tall this row is with its body folded away: the header plus the row's
-  // own padding. Computed rather than measured from a clone — a second layout
-  // in the middle of a click is one more chance to hitch.
+  // How tall this row will be once it is folded, which is not how tall its
+  // header is now: an open row wraps a long target onto a second line, and the
+  // folded one cuts it with an ellipsis. Measuring the open header would end
+  // the fold a line too low and snap on the paint that follows. Measured from a
+  // throwaway clone that is already folded.
   function foldedHeight(el) {
-    const header = el.querySelector(HEAD);
-    if (!header) return el.getBoundingClientRect().height;
-    const cs = getComputedStyle(el);
-    return header.getBoundingClientRect().height + parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
+    const clone = el.cloneNode(true);
+    clone.classList.remove("open");
+    for (const child of [...clone.children]) if (!child.matches(HEAD)) child.remove();
+    clone.style.cssText = "position:absolute;left:0;right:0;top:0;height:auto;visibility:hidden;margin:0";
+    el.parentElement.appendChild(clone);
+    const height = clone.getBoundingClientRect().height;
+    clone.remove();
+    return height;
   }
 
   let folds = 0;

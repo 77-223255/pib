@@ -11,6 +11,9 @@
   const sendBtn = $("send");
   const fileInput = $("file");
   const jumpBtn = $("jump");
+  const zoom = $("zoom");
+  const zoomImg = $("zoom-img");
+  const zoomClose = $("zoom-close");
   const attachmentsEl = $("attachments");
   const tagsEl = $("tags");
   const statusLeft = $("status-left");
@@ -2272,6 +2275,12 @@
     else if (R.open) closeResume(false);
   });
 
+  zoom.addEventListener("click", (event) => {
+    if (event.target === zoomClose) return closeZoom();
+    if (event.target === zoomImg) return zoom.classList.toggle("fit");
+    if (event.target === zoom) closeZoom();
+  });
+
   stopBtn.addEventListener("click", stop);
   // A phone has no drop target: the picker is the only way to reach the camera
   // or the gallery from here.
@@ -2290,6 +2299,13 @@
     "keydown",
     (e) => {
       if (e.isComposing || e.keyCode === 229) return;
+      if (!zoom.hidden) {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          closeZoom();
+        }
+        return;
+      }
       const up = e.key === "ArrowUp";
       const down = e.key === "ArrowDown";
       if (C.open) {
@@ -2370,7 +2386,7 @@
 
   document.addEventListener("mouseup", (e) => {
     if (R.open || C.open || P.open) return;
-    if (e.target.closest("a, button, textarea, input, #stop")) return;
+    if (e.target.closest("a, button, textarea, input, #stop, img, #zoom")) return;
     const selection = window.getSelection();
     if (selection && !selection.isCollapsed && String(selection).trim()) return;
     input.focus({ preventScroll: true });
@@ -2453,7 +2469,24 @@
     }
   }
 
+  function openZoom(src) {
+    zoomImg.src = src;
+    zoom.hidden = false;
+    zoom.scrollTop = 0;
+  }
+
+  function closeZoom() {
+    zoom.hidden = true;
+    zoom.classList.remove("fit");
+    zoomImg.removeAttribute("src");
+  }
+
   logEl.addEventListener("click", (event) => {
+    const img = event.target.closest("img");
+    if (img && logEl.contains(img)) {
+      openZoom(img.currentSrc || img.src);
+      return;
+    }
     const head = event.target.closest(".think-h, .tool-h");
     if (!head) return;
     const msg = head.closest(".msg")?._msg;

@@ -87,6 +87,49 @@ body {
   padding-bottom: 24px;
 }
 
+/* An image from the transcript, at full width, scrolling if it is long. */
+#zoom {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  padding: 10px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--bg-deep);
+  text-align: center;
+}
+
+#zoom img {
+  display: block;
+  width: auto;
+  height: auto;
+  margin: 0 auto;
+  cursor: zoom-out;
+}
+
+/* Natural size until asked otherwise: a screenshot is opened to be read, not
+   to be shown at the width of the phone. Tapping it fits it back. */
+#zoom.fit img {
+  max-width: 100%;
+}
+
+#zoom-close {
+  position: fixed;
+  top: max(10px, env(safe-area-inset-top, 0px));
+  right: 12px;
+  z-index: 21;
+  width: 2.2em;
+  height: 2.2em;
+  padding: 0;
+  border: 1px solid var(--sel);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--bg-raised) 85%, transparent);
+  color: var(--fg);
+  font: inherit;
+  line-height: 1;
+  cursor: pointer;
+}
+
 /* ----- conversation ----- */
 
 .user {
@@ -339,6 +382,11 @@ body {
 .md th {
   color: var(--dim);
   font-weight: 600;
+}
+
+.md img,
+.msg-img {
+  cursor: zoom-in;
 }
 
 .md img {

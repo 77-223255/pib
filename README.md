@@ -127,7 +127,9 @@ In menus: `↑`/`↓` move, `Enter` select, `Esc` close, `Tab` completes a slash
 ## Input
 
 Images can be pasted, dropped, or picked with `/add` (on a phone that is the system picker, and the
-only way to reach the camera or the gallery). They appear in the
+only way to reach the camera or the gallery). Tap any image — in a reply, in a tool box or in the
+composer — to open it at its own size and scroll around it; tap it again to fit the width, `Esc` or
+`×` to close. They appear in the
 composer at their natural size, capped at
 `min(28vh, 300px)`; the attachment area is capped at `min(32vh, 340px)` and scrolls, so many images
 cannot grow the composer without bound. The prompt stops growing at five lines and scrolls; a pasted

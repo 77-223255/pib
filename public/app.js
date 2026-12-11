@@ -1028,6 +1028,10 @@
       return;
     }
     const before = input.value.slice(0, input.selectionStart);
+    // The prompt now has a button on its left, so the mirror (and the caret
+    // drawn from it) starts where the textarea does, not where the row does.
+    mirrorEl.style.left = input.offsetLeft + "px";
+    mirrorEl.style.top = input.offsetTop + "px";
     mirrorEl.style.width = input.clientWidth + "px";
     mirrorEl.textContent = "";
     if (before) mirrorEl.appendChild(document.createTextNode(before));
@@ -1039,7 +1043,7 @@
     const line = parseFloat(getComputedStyle(input).lineHeight) || 22;
     const h = Math.round(line * 0.78);
     caretEl.style.height = h + "px";
-    caretEl.style.left = Math.round(cr.left - mr.left) + "px";
+    caretEl.style.left = Math.round(cr.left - mr.left + input.offsetLeft) + "px";
     caretEl.style.top = Math.round(cr.top - mr.top - input.scrollTop + (line - h) / 2) + "px";
     caretEl.style.display = "block";
   }

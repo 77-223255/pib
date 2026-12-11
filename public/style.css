@@ -850,6 +850,11 @@ body {
   cursor: pointer;
 }
 
+/* inline-flex above would otherwise beat the hidden attribute */
+#stop[hidden] {
+  display: none;
+}
+
 #attach:hover {
   color: #fff;
 }

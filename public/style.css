@@ -114,21 +114,25 @@ body {
   max-width: 100%;
 }
 
+/* Same as the jump arrow: a glyph on the page, no chip behind it. */
 #zoom-close {
   position: fixed;
-  top: max(10px, env(safe-area-inset-top, 0px));
+  top: max(6px, env(safe-area-inset-top, 0px));
   right: 12px;
   z-index: 21;
-  width: 2.2em;
-  height: 2.2em;
-  padding: 0;
-  border: 1px solid var(--sel);
-  border-radius: 50%;
-  background: color-mix(in srgb, var(--bg-raised) 85%, transparent);
-  color: var(--fg);
+  padding: 0 0.4em;
+  border: 0;
+  background: none;
+  color: rgb(255 255 255 / 78%);
   font: inherit;
-  line-height: 1;
+  font-size: 1.15rem;
+  line-height: 1.2;
+  text-shadow: 0 0 4px var(--bg), 0 0 8px var(--bg);
   cursor: pointer;
+}
+
+#zoom-close:hover {
+  color: #fff;
 }
 
 /* ----- conversation ----- */

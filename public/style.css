@@ -683,10 +683,6 @@ button.tool-h .tool-status {
   gap: 7px;
 }
 
-#status-left .status-dead {
-  color: var(--red);
-}
-
 .status-cwd {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1026,7 +1022,9 @@ button.tool-h .tool-status {
 
 /* ----- slash completion ----- */
 
-#slash {
+#slash,
+#picker,
+#resume {
   position: absolute;
   left: 0;
   right: 0;
@@ -1037,28 +1035,31 @@ button.tool-h .tool-status {
   pointer-events: none;
 }
 
-#slash[hidden] {
+#slash[hidden],
+#picker[hidden],
+#resume[hidden] {
   display: none;
 }
 
-#slash-panel {
+#slash-panel,
+#picker-panel,
+#resume-panel {
   pointer-events: auto;
   display: flex;
   flex-direction: column;
   width: 100%;
-  max-height: min(38dvh, 320px);
+  max-height: min(48dvh, 420px);
   overflow: hidden;
   border: 1px solid var(--sel);
   background: var(--bg);
 }
 
-#slash-list {
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: var(--sel) transparent;
+#slash-panel {
+  max-height: min(38dvh, 320px);
 }
 
+#slash-list,
+#picker-list,
 .slash-row {
   display: flex;
   gap: 12px;
@@ -1084,32 +1085,6 @@ button.tool-h .tool-status {
 
 /* ----- pickers (/model, /thinking) ----- */
 
-#picker {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 100%;
-  display: flex;
-  justify-content: center;
-  padding: 0 var(--pad) 8px;
-  pointer-events: none;
-}
-
-#picker[hidden] {
-  display: none;
-}
-
-#picker-panel {
-  pointer-events: auto;
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-  max-height: min(48dvh, 420px);
-  overflow: hidden;
-  border: 1px solid var(--sel);
-  background: var(--bg);
-}
-
 #picker-search-wrap {
   border-bottom: 1px solid var(--sel);
 }
@@ -1131,23 +1106,7 @@ button.tool-h .tool-status {
   color: var(--faint);
 }
 
-#picker-list {
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: var(--sel) transparent;
-}
-
-.pick-row {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  padding: 2px 12px;
-  font-size: 0.78rem;
-  line-height: 1.55;
-  white-space: nowrap;
-  color: var(--dim);
-}
+.pick-row,
 
 .pick-row .prov {
   flex: 0 0 auto;
@@ -1202,39 +1161,6 @@ button.tool-h .tool-status {
 }
 
 /* ----- /resume ----- */
-
-#resume {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 100%;
-  display: flex;
-  justify-content: center;
-  padding: 0 var(--pad) 8px;
-  pointer-events: none;
-}
-
-#resume[hidden] {
-  display: none;
-}
-
-#resume-panel {
-  pointer-events: auto;
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-  max-height: min(48dvh, 420px);
-  overflow: hidden;
-  border: 1px solid var(--sel);
-  background: var(--bg);
-}
-
-#resume-list {
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: var(--sel) transparent;
-}
 
 .resume-row {
   display: flex;

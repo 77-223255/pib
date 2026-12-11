@@ -32,7 +32,6 @@
   const S = {
     messages: [],
     streaming: false,
-    dead: false,
     model: null,
     thinking: null,
     phase: "idle",
@@ -766,7 +765,7 @@
     // Which thinking block, if any, is being written right now: the last one,
     // and only while the model is actually thinking.
     const thinkingAt =
-      S.streaming && !S.dead && msg.live && S.phase === "thinking" ? lastIndexOfKind(msg.blocks, "thinking") : -1;
+      S.streaming && msg.live && S.phase === "thinking" ? lastIndexOfKind(msg.blocks, "thinking") : -1;
     const blocks = msg.blocks || [];
     let out = "";
     for (let i = 0; i < blocks.length; i++) {
@@ -867,7 +866,6 @@
     lastFlush = performance.now();
     const pinned = stick;
     for (const msg of dirty) {
-      const i = S.messages.indexOf(msg);
       if (msg._node) paint(msg._node, msg);
     }
     dirty.clear();
@@ -967,7 +965,7 @@
       ? `<span class="rate-num">${Math.round(S.rate)}</span><span class="rate-unit"> t/s</span>`
       : "—";
     const think = S.thinking || "";
-    const phase = S.dead ? "idle" : S.streaming ? S.phase || "running" : "idle";
+    const phase = S.streaming ? S.phase || "running" : "idle";
     const running = phase !== "idle";
 
     const leftHtml =
@@ -1301,7 +1299,7 @@
     // streaming answer until pi delivers it.
     // One entry per prompt in flight: `shown` means its bubble is already in
     // the transcript, `awaiting` means it is still in pi's queue.
-    const isQueued = S.streaming && !S.dead;
+    const isQueued = S.streaming;
     const entry = { text, images: images.map((img) => img.url), shown: !isQueued, awaiting: isQueued };
     S.pending.push(entry);
     const bubble = isQueued ? null : push({ role: "user", text, images: entry.images });
@@ -1324,17 +1322,11 @@
       updateStatus();
     };
     try {
-      const res = await fetch("/api/send", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ text, images: images.map(({ data, mimeType }) => ({ data, mimeType })) }),
+      const data = await post("/api/send", {
+        text,
+        images: images.map(({ data, mimeType }) => ({ data, mimeType })),
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.ok) {
-        drop();
-        restoreComposer();
-        push({ role: "note", tone: "err", text: `send failed: ${data.error || res.status}` });
-      } else if (data.disposition === "handled") {
+      if (data.disposition === "handled") {
         // Extension commands never emit a user message; do not leave this queued.
         drop();
       } else if (isQueued) {
@@ -1343,20 +1335,22 @@
     } catch (err) {
       drop();
       restoreComposer();
-      push({ role: "note", tone: "err", text: `send failed: ${err.message || err}` });
+      push({ role: "note", tone: "err", text: `send failed: ${err.message}` });
     }
   }
 
   // Queued sends are shown below the running answer; pi moves each one into the
   // transcript (message_start) when it is delivered.
   function renderQueued() {
-    queuedEl.hidden = S.pending.length === 0;
-    if (!S.pending.length) {
+    // Only prompts still waiting in pi's queue are drawn here; the ones whose
+    // bubble is already in the transcript would just leave an empty strip.
+    const waiting = S.pending.filter((q) => !q.shown);
+    queuedEl.hidden = waiting.length === 0;
+    if (!waiting.length) {
       queuedEl.innerHTML = "";
       return;
     }
-    queuedEl.innerHTML = S.pending
-      .filter((q) => !q.shown)
+    queuedEl.innerHTML = waiting
       .map(
         (q) =>
           `<div class="queued">` +
@@ -1395,11 +1389,23 @@
     renderQueued();
   }
 
+  // The six POSTs below differ only in what they do with the answer.
+  async function post(url, body) {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.error || String(res.status));
+    return data;
+  }
+
   async function quitServer() {
     input.value = "";
     grow();
     try {
-      await fetch("/api/quit", { method: "POST" });
+      await post("/api/quit");
     } catch {}
     source.close();
     S.streaming = false;
@@ -1414,8 +1420,7 @@
   async function stop() {
     if (!S.streaming) return;
     try {
-      const res = await fetch("/api/stop", { method: "POST" });
-      const data = await res.json().catch(() => ({}));
+      const data = await post("/api/stop");
       // Esc in pi pulls the queued prompts back into the editor instead of
       // letting them run after the abort.
       const cleared = Array.isArray(data.cleared) ? data.cleared : [];
@@ -1442,15 +1447,10 @@
       return;
     }
     try {
-      const res = await fetch("/api/session/new", { method: "POST" });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.ok) {
-        push({ role: "note", tone: "err", text: `/new failed: ${data.error || res.status}` });
-        return;
-      }
+      await post("/api/session/new");
       location.reload();
     } catch (err) {
-      push({ role: "note", tone: "err", text: `/new failed: ${err.message || err}` });
+      push({ role: "note", tone: "err", text: `/new failed: ${err.message}` });
     }
   }
 
@@ -1466,16 +1466,7 @@
     grow();
     closeSlash();
     try {
-      const res = await fetch("/api/command", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ text }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.ok) {
-        push({ role: "note", tone: "err", text: `${text.split(/\s+/)[0]}: ${data.error || res.status}` });
-        return;
-      }
+      const data = await post("/api/command", { text });
       if (data.state) applyState(data.state);
       if (data.note) push({ role: "note", text: data.note });
       if (data.reload) setTimeout(() => location.reload(), 250);
@@ -1640,17 +1631,7 @@
     }
     const text = P.kind === "model" ? `/model ${item.provider}/${item.id}` : `/thinking ${item.value}`;
     try {
-      const res = await fetch("/api/command", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ text }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.ok) {
-        P.error = data.error || String(res.status);
-        renderPicker();
-        return;
-      }
+      const data = await post("/api/command", { text });
       applyState(data.state);
       closePicker();
     } catch (err) {
@@ -1784,13 +1765,7 @@
       return;
     }
     try {
-      const res = await fetch("/api/session/switch", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ path: item.path }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.ok) throw new Error(data.error || String(res.status));
+      await post("/api/session/switch", { path: item.path });
       location.reload();
     } catch (err) {
       R.error = String(err.message || err);
@@ -1813,13 +1788,7 @@
       return;
     }
     try {
-      const res = await fetch("/api/session/delete", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ path: item.path }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.ok) throw new Error(data.error || String(res.status));
+      await post("/api/session/delete", { path: item.path });
       const ai = R.all.findIndex((s) => s.path === item.path);
       if (ai >= 0) R.all.splice(ai, 1);
       R.items.splice(R.index, 1);
@@ -1849,7 +1818,6 @@
     S.sessionId = d.state?.sessionId || S.sessionId;
     S.streaming = Boolean(d.state?.isStreaming);
     S.phase = S.streaming ? "running" : "idle";
-    S.dead = Boolean(d.dead);
     S.turn = null;
     S.pending = [];
     applyTheme(d.theme);
@@ -2104,7 +2072,6 @@
         reconcileQueued([...(rec.steering || []), ...(rec.followUp || [])]);
         return updateStatus();
       case "dead": {
-        S.dead = true;
         S.streaming = false;
         S.phase = "idle";
         S.pending = [];

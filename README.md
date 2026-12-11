@@ -19,17 +19,13 @@ dependencies; `npm install && npm run vendor` rebuilds them.
 ## Run
 
 ```bash
-pib        # one new session in this folder, in a new page
-pib stop   # stop the server and every session it holds
+pib        # a new session in this folder
+pib stop   # stop the server and every session
 ```
 
-One server, many sessions: a page is a pi session, and opening another page opens another one. `pib`
-mints the session in the directory it is run in, so `pib` in two folders gives two independent
-conversations where `pi` would. `/resume` switches the page you are looking at; other pages keep
-running.
-
-A session lives in its URL (`/s/<id>`). Reloading, opening the same link on a phone, or restarting
-the server reattaches to the same pi session instead of starting a new one.
+One server, many sessions: a page is a pi session. `pib` in another folder opens another, and
+`/new` or `/resume` switches this page while the others keep running. A session lives in its URL
+(`/s/<id>`): reloading, opening the link on a phone, or restarting the server comes back to it.
 
 ## Keys
 
@@ -49,11 +45,11 @@ scope in `/resume`.
 `/new` `/resume` `/compact` `/name` `/session` `/thinking` `/model` `/copy` `/add`
 `/export` `/quit`
 
-`/new` switches this page to a fresh session, and `/resume` lists the sessions of this folder
-(`/resume all` lists every session); `Ctrl+D` twice deletes one. `/thinking` and `/model` open
-pickers; `/model` has a search field. `/quit` stops the server and leaves every session file; it asks
-first, because it closes the other open pages too. Closing a page only leaves its session behind,
-ready for `/resume`. pi skills are not listed in `/` but still run when typed (`/skill:name`).
+`/new` switches this page to a fresh session; `/resume` lists this folder's sessions (`/resume all`
+every session, `Ctrl+D` twice deletes). `/thinking` and `/model` open pickers; `/model` has a search
+field. `/quit` asks first, then stops the server and leaves every session file. Closing a page only
+leaves its session behind, ready for `/resume`. pi skills are not listed in `/` but still run when
+typed (`/skill:name`).
 
 ## Appearance
 
@@ -75,9 +71,9 @@ Closing folds it back on an ease-out, without the spring — the way out is quic
 
 Chromium installs pib as an app — `omarchy webapp install "pib" http://127.0.0.1:4780` — and Android
 Chrome turns it into a WebAPK; on a phone, open the tailnet URL in Chrome and *Add to Home screen*.
-The app starts at `/` and mints a session; a session's own `/s/<id>` link can be bookmarked or shared
-and opens the same conversation. Two devices on one session are two viewers of one pi process, so
-both see the answer as it is written, including one that joins mid-run.
+The app starts at `/` with a new session; a `/s/<id>` link can be bookmarked or shared and opens the
+same conversation. Two devices on one session are two viewers, both seeing the answer as it is
+written, including one that joins mid-run.
 
 pib listens on `127.0.0.1` only. To reach it from another device:
 
@@ -91,11 +87,9 @@ Keep it on `serve` and never `funnel`.
 
 ## Notes
 
-- The server keeps one `pi --mode rpc` per open session, keyed by the session in the page URL, and
-  streams its JSONL events over SSE; prompts and aborts go back over HTTP. Reloading or joining
-  mid-run replays the events, so the streaming answer and the running call come back and then
-  continue live. A session with no viewer is closed after ten minutes (`PIB_SESSION_IDLE`); its file
-  stays, and its URL brings the process back.
+- One `pi --mode rpc` per open session; reloading or joining mid-run replays the in-flight answer
+  and continues live. An idle session with no viewer is closed after ten minutes
+  (`PIB_SESSION_IDLE`); its file and URL remain.
 - A local image in a reply (`![alt](/absolute/path.png)`) loads through `/api/media`, which serves
   image files under your home directory and `/tmp` only. Images can be pasted, dropped, or picked
   with `/add`; tap one to open it at its own size.

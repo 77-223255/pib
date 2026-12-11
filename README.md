@@ -30,18 +30,54 @@ again opens the existing page instead of starting a second server or tab.
 ## From another device (Tailscale)
 
 pib listens on `127.0.0.1` only. Share it inside your tailnet with `tailscale serve` (MagicDNS and
-HTTPS need to be enabled in the tailnet for certificates):
+HTTPS must be enabled for the tailnet; tailscaled issues the certificate on first use and renews it):
 
 ```bash
-tailscale serve --bg 4780        # https://<machine>.<tailnet>.ts.net -> 127.0.0.1:4780
-tailscale serve status           # shows the URL
-tailscale serve reset            # stop sharing
+tailscale serve --bg --https=443 http://127.0.0.1:4790   # https://<machine>.<tailnet>.ts.net
+tailscale serve status                                   # shows the URL
+tailscale serve reset                                    # stop sharing
 ```
 
-Without HTTPS certificates, `tailscale serve --bg --http=8080 4780` serves plain HTTP on the
-tailnet instead. pib has no login of its own: anyone your tailnet ACLs allow can use it. POSTs are
-accepted when their Origin matches the Host they arrived on, so the proxy works while cross-site
-requests stay blocked.
+The URL is the machine's MagicDNS name, so it is fixed: `https://omarchy.tailfe49e0.ts.net/` keeps
+working from any device in the tailnet for as long as the machine is called `omarchy`. A node that
+was answered before its certificate existed fails with a TLS error until tailscaled finishes the
+ACME order; `tailscale cert <name>` shows the state and retrying a minute later usually completes it.
+
+To keep it up without a terminal, run the server as a user service. This is `pib.service` on this
+machine, on port 4790 with the agent rooted at `~`:
+
+```ini
+[Unit]
+Description=pib — pi web UI, reachable from the tailnet
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h
+ExecStart=%h/.local/share/mise/installs/node/latest/bin/node %h/Projects/code/pib/server.mjs --port 4790 --cwd %h
+Environment=PATH=%h/.local/share/mise/installs/node/latest/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin:/usr/share/omarchy/bin
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target
+```
+
+```bash
+loginctl enable-linger "$USER"   # start at boot, no login session needed
+systemctl --user enable --now pib
+systemctl --user restart pib     # after changing the port or cwd
+journalctl --user -u pib -f      # logs
+```
+
+`pib` from a terminal still starts its own server per directory (on 4780) and is unaffected; the
+tailnet URL always points at the always-on service. Without HTTPS certificates,
+`tailscale serve --bg --http=8080 4790` serves plain HTTP on the tailnet instead.
+
+pib has no login of its own: anyone your tailnet ACLs allow can run commands as you through the
+agent, so keep it on `tailscale serve` and never `funnel`. POSTs are accepted when their Origin
+matches the Host they arrived on, so the proxy works while cross-site requests stay blocked.
 
 ## Keys
 

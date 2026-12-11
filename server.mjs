@@ -123,6 +123,19 @@ try {
 
 const clients = new Set();
 
+// A page that stopped reading (a phone asleep, a tunnel that dropped without a
+// FIN) would otherwise take an entire run's output into this process's memory.
+const MAX_BACKLOG = 4 * 1024 * 1024;
+
+function dropClient(client) {
+  if (client.closed) return;
+  client.closed = true;
+  clients.delete(client);
+  try {
+    client.res.destroy();
+  } catch {}
+}
+
 let eventSeq = 0;
 
 function broadcast(payload) {
@@ -1016,16 +1029,21 @@ async function route(req, res) {
         try {
           res.write(`data: ${JSON.stringify(payload)}\n\n`);
         } catch {
-          this.closed = true;
-          clients.delete(this);
+          dropClient(this);
+          return;
         }
+        if (res.writableLength > MAX_BACKLOG) dropClient(this);
       },
     };
     clients.add(client);
+    // A socket can fail asynchronously, long after write() returned true.
+    res.on("error", () => dropClient(client));
     req.on("close", () => {
       client.closed = true;
       clients.delete(client);
-      res.end();
+      try {
+        res.end();
+      } catch {}
     });
     bootstrap(client).catch(() => {});
     return;
@@ -1085,9 +1103,10 @@ setInterval(() => {
     try {
       c.res.write(": ping\n\n");
     } catch {
-      c.closed = true;
-      clients.delete(c);
+      dropClient(c);
+      continue;
     }
+    if (c.res.writableLength > MAX_BACKLOG) dropClient(c);
   }
 }, 20000).unref();
 

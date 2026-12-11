@@ -635,7 +635,11 @@ body {
   gap: 7px;
 }
 
-#status-left .status-cwd {
+#status-left .status-link {
+  color: var(--accent);
+}
+
+.status-cwd {
   overflow: hidden;
   text-overflow: ellipsis;
 }

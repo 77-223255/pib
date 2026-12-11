@@ -49,6 +49,7 @@
     images: [],
     queued: 0,
     instance: null,
+    link: true,
   };
 
   const R = { open: false, loading: false, all: [], scope: "cwd", items: [], index: 0, pendingDelete: null, error: "" };
@@ -942,10 +943,11 @@
     const phase = S.dead ? "idle" : S.streaming ? S.phase || "running" : "idle";
     const running = phase !== "idle";
 
-    const leftHtml =
-      `<span class="status-cwd">${esc(shortenPath(S.cwd, 3))}</span>` +
+    const leftHtml = S.link
+      ? `<span class="status-cwd">${esc(shortenPath(S.cwd, 3))}</span>` +
       `<span class="status-ctx"><span class="sep">·</span><span class="ctx${window && pct > 70 ? " hot" : ""}">${ctx}</span></span>` +
-      `<span class="status-rate"><span class="sep">·</span><span class="rate">${rate}</span></span>`;
+      `<span class="status-rate"><span class="sep">·</span><span class="rate">${rate}</span></span>`
+      : `<span class="status-link">● reconnecting</span>`;
     if (statusLeft._html !== leftHtml) {
       statusLeft.innerHTML = leftHtml;
       statusLeft._html = leftHtml;
@@ -1849,7 +1851,6 @@
     }
     renderAll();
     updateStatus();
-    if (!R.open && !C.open) input.focus({ preventScroll: true });
   }
 
   function onMessageStart(message) {
@@ -2284,16 +2285,56 @@
   // not cache anything, it only makes the app installable.
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
 
-  const source = new EventSource("/api/events");
-  source.onmessage = (event) => {
-    let rec;
-    try {
-      rec = JSON.parse(event.data);
-    } catch {
-      return;
-    }
-    handle(rec);
-  };
+  // EventSource reconnects on its own but always at the same pace: in a tunnel
+  // that is a radio kept awake for nothing. Own the retry so it backs off, and
+  // say on the status line when the link is down.
+  let source = null;
+  let retry = 1000;
+  let retryTimer = 0;
+
+  function connect() {
+    clearTimeout(retryTimer);
+    source = new EventSource("/api/events");
+    source.onopen = () => {
+      retry = 1000;
+      if (!S.link) {
+        S.link = true;
+        updateStatus();
+      }
+    };
+    source.onmessage = (event) => {
+      let rec;
+      try {
+        rec = JSON.parse(event.data);
+      } catch {
+        return;
+      }
+      handle(rec);
+    };
+    source.onerror = () => {
+      if (!S.link) {
+        source.close();
+        return;
+      }
+      S.link = false;
+      updateStatus();
+      source.close();
+      clearTimeout(retryTimer);
+      retryTimer = setTimeout(connect, retry);
+      retry = Math.min(retry * 2, 15000);
+    };
+  }
+
+  connect();
+
+  window.addEventListener("online", () => {
+    retry = 1000;
+    connect();
+  });
+
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && source && source.readyState === EventSource.CLOSED) connect();
+  });
 
   document.addEventListener("dragover", (e) => {
     if (e.dataTransfer && Array.from(e.dataTransfer.items).some((i) => i.kind === "file")) e.preventDefault();

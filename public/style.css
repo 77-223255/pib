@@ -1,18 +1,9 @@
 :root {
   --pad: 22px;
-  /* syntax palette: Gruvbox Material, dark */
-  --syn-mauve: #d3869b;
-  --syn-blue: #7daea3;
-  --syn-green: #a9b665;
-  --syn-teal: #89b482;
-  --syn-sky: #7fb4ca;
-  --syn-peach: #e78a4e;
-  --syn-yellow: #d8a657;
-  --syn-red: #ea6962;
-  --syn-grey: #928374;
-  --syn-text: #d4be98;
-  --syn-subtext: #c9b99a;
-  --syn-overlay: #928374;
+  /* Every colour on the page comes from the theme: --bg, --fg, --accent, the
+     tool hues and the syntax palette are written by server.mjs into the head
+     (first paint) and by applyTheme() into :root (live), so nothing is fixed
+     here. */
 }
 
 * {
@@ -131,7 +122,7 @@ body {
   padding: 0 0.4em;
   border: 0;
   background: none;
-  color: rgb(255 255 255 / 78%);
+  color: color-mix(in srgb, var(--fg) 78%, transparent);
   font: inherit;
   font-size: 1.15rem;
   line-height: 1.2;
@@ -140,7 +131,7 @@ body {
 }
 
 #zoom-close:hover {
-  color: #fff;
+  color: var(--fg);
 }
 
 /* ----- conversation ----- */
@@ -505,62 +496,71 @@ body {
   overflow-wrap: anywhere;
 }
 
-/* Tool calls: one rectangle per call. While a tool runs its box takes the
-   tool's own color; the wash turns green when it is done and red when it
-   failed, the way pi's terminal blocks change state. */
+/* Tool calls: one rectangle per call, in the tool's own colour. The hues come
+   from the desktop theme (see toolColors() in server.mjs); the wash is mixed
+   with the page rather than pinned to a lightness, so the same two numbers
+   hold on a dark theme and on a light one. */
 .tool {
-  --hue: var(--syn-grey);
-  /* One brightness for every call: the hue says which tool it was, the text
-     says what it is doing. A running bar is not louder than a finished one. */
-  --wash: color-mix(in srgb, var(--hue) 30%, var(--bg));
-  --wash: hsl(from var(--hue) h calc(s * 0.6) 20%);
+  --hue: var(--tool-other, var(--dim));
+  /* A tint of the page, not a fixed lightness: the same numbers then work on a
+     dark theme and on a light one, where the tint has to be stronger to show. */
+  --wash: color-mix(in srgb, var(--hue) var(--wash-mix, 18%), var(--bg));
   margin: var(--row-gap) 0;
   padding: 0.28em var(--inset) 0.34em;
+  border-left: 2px solid var(--hue);
   background: var(--wash);
 }
 
+/* A running call is the same hue, quieter, with a dashed edge: which one is
+   still out has to read without comparing colours. */
+.tool.running {
+  --wash: color-mix(in srgb, var(--hue) calc(var(--wash-mix, 18%) * 0.7), var(--bg));
+  border-left-style: dashed;
+}
+
+/* The wash turns red when a call failed, whatever tool it was, the way pi's
+   terminal blocks change state. */
 .tool.err {
-  --wash: color-mix(in srgb, var(--syn-red) 30%, var(--bg));
-  --wash: hsl(from var(--syn-red) h calc(s * 0.6) 20%);
-  background: var(--wash);
+  --wash: color-mix(in srgb, var(--red) var(--wash-mix, 18%), var(--bg));
+  border-left-color: var(--red);
 }
 
 .tool.err .name {
-  color: var(--syn-red);
+  color: var(--red);
 }
 
 .tool[data-tool="read"] {
-  --hue: var(--syn-blue);
+  --hue: var(--tool-read);
 }
 
 .tool[data-tool="write"] {
-  --hue: var(--syn-green);
+  --hue: var(--tool-write);
 }
 
 .tool[data-tool="edit"] {
-  --hue: var(--syn-mauve);
+  --hue: var(--tool-edit);
 }
 
 .tool[data-tool="bash"],
 .tool[data-tool="shell"] {
-  --hue: var(--syn-peach);
+  --hue: var(--tool-bash);
 }
 
 .tool[data-tool="grep"],
 .tool[data-tool="find"],
 .tool[data-tool="ls"] {
-  --hue: var(--syn-teal);
+  --hue: var(--tool-grep);
 }
 
 .tool[data-tool="web_fetch"],
 .tool[data-tool="web_search"],
 .tool[data-tool="tool_search"] {
-  --hue: var(--syn-sky);
+  --hue: var(--tool-web);
 }
 
 .tool[data-tool="codemode"],
 .tool[data-tool="subagent"] {
-  --hue: var(--syn-yellow);
+  --hue: var(--tool-codemode);
 }
 
 .tool-h {
@@ -585,17 +585,16 @@ button.tool-h {
   cursor: pointer;
 }
 
-button.tool-h .tool-status {
-  margin-left: auto;
-  display: inline-flex;
-  gap: 0.6em;
-  color: var(--meta);
-  white-space: nowrap;
-}
-
 .tool-h .name {
   color: var(--hue);
+  flex: 0 0 auto;
   font-weight: 600;
+}
+
+/* A running call says so in the name, where the eye already is. */
+.tool.running .name::after {
+  content: " …";
+  color: var(--dim);
 }
 
 .tool-h .args {
@@ -604,8 +603,13 @@ button.tool-h .tool-status {
   overflow-wrap: anywhere;
 }
 
-.tool .dur {
-  color: var(--fg);
+/* Folded, the target is a hint on the bar, not a paragraph: one line, cut at
+   the tail. Opened, it wraps and the block under it carries the detail. */
+.tool:not(.open) .tool-h .args {
+  flex: 1 1 auto;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .tool-o {
@@ -624,6 +628,11 @@ button.tool-h .tool-status {
   color: var(--yellow);
   font-size: 0.82em;
   overflow-wrap: anywhere;
+}
+
+/* A failed call says why on its bar, without being opened. */
+.tool-warn.err {
+  color: var(--red);
 }
 
 .tool-imgs {
@@ -914,7 +923,7 @@ button.tool-h .tool-status {
 }
 
 #send:not(:disabled):hover {
-  color: #fff;
+  color: var(--fg);
 }
 
 @media (pointer: coarse) {
@@ -938,7 +947,7 @@ button.tool-h .tool-status {
   transform: translateX(-50%);
   border: 0;
   background: none;
-  color: rgb(255 255 255 / 78%);
+  color: color-mix(in srgb, var(--fg) 78%, transparent);
   font: inherit;
   font-size: 1.15rem;
   line-height: 1.2;
@@ -947,7 +956,7 @@ button.tool-h .tool-status {
 }
 
 #jump:hover {
-  color: #fff;
+  color: var(--fg);
 }
 
 /* ----- slash completion ----- */
@@ -1232,7 +1241,7 @@ button.tool-h .tool-status {
   }
 }
 
-/* ----- code highlighting (Catppuccin Mocha) ----- */
+/* ----- code highlighting: the theme's colours, one token role each ----- */
 
 .hljs {
   background: transparent;

@@ -578,15 +578,16 @@
     return parts.length ? `<div class="tool-warn">${parts.map(esc).join(" · ")}</div>` : "";
   }
 
+  function diffLines(text) {
+    return outText(text).split("\n").map((line) => {
+      const ch = line[0];
+      if (ch === "+" || ch === "-") return { t: ch, s: line.slice(1) };
+      return { t: " ", s: line };
+    });
+  }
+
   function diffTextHtml(text) {
-    const lines = outText(text).split("\n");
-    return diffHtml(
-      lines.map((line) => {
-        const ch = line[0];
-        if (ch === "+" || ch === "-") return { t: ch, s: line.slice(1) };
-        return { t: " ", s: line };
-      }),
-    );
+    return diffHtml(diffLines(text));
   }
 
   function editBody(args, b) {
@@ -633,18 +634,21 @@
     }
     const state = b.running ? " running" : b.isError ? " err" : " ok";
     const open = b.open === true;
-    // Folded, a call is one bar and nothing else: the tool in its own hue and
-    // its state. What it acted on is a detail, and details live behind the tap.
+    // The bar names what the call touched. That is the whole call while folded;
+    // opened, it is the same line with the detail under it. No numbers: a bar
+    // that counts while it streams is a bar that flickers.
+    const failed = !open && b.isError ? oneLine(cleanOutput(b.output, b.details)).slice(0, 160) : "";
     return (
       `<div class="tool${state}${open ? " open" : ""}" data-tool="${esc(name)}">` +
       `<button class="tool-h" type="button" data-i="${index}" aria-expanded="${open}">` +
       `<span class="name">${esc(name)}</span>` +
-      (open && target ? `<span class="args">${esc(target)}</span>` : "") +
+      (target ? `<span class="args">${esc(target)}</span>` : "") +
       `</button>` +
       (open
         ? body +
           (b.images && b.images.length ? `<div class="tool-imgs">${imagesHtml(b.images)}</div>` : "")
         : "") +
+      (failed ? `<div class="tool-warn err">${esc(failed)}</div>` : "") +
       toolWarnings(b) +
       `</div>`
     );
@@ -986,6 +990,12 @@
       "--brown": t.brown,
     };
     for (const [k, v] of Object.entries(map)) if (hex(v)) root.setProperty(k, v);
+    // Which colour a tool wears, and what code is highlighted with, come from
+    // the theme as well: the page has no palette of its own.
+    for (const [k, v] of Object.entries(t.tool || {})) if (hex(v)) root.setProperty(`--tool-${k}`, v);
+    for (const [k, v] of Object.entries(t.syntax || {})) if (hex(v)) root.setProperty(`--syn-${k}`, v);
+    root.setProperty("--wash-mix", t.mode === "light" ? "26%" : "18%");
+    document.documentElement.style.colorScheme = t.mode === "light" ? "light" : "dark";
     if (t.mono) root.setProperty("--mono", t.mono);
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.content = t.bg;

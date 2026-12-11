@@ -143,14 +143,15 @@ run is in progress. Delivery order and batching are pi's own (one steering messa
 default). Stopping (Esc / ■) clears the queue and puts its text back in the editor, so an
 interrupted queue does not start another run.
 
-`$...$` and `$$...$$` render with KaTeX. Code is highlighted with highlight.js. Every tool call is
-one block: while the tool runs the box takes that tool's own color (read blue, bash orange, edit
-violet, and so on), then the background turns green when it is done and red when it failed. Inside,
-tools get their own layout: bash (command and full output), read/write (highlighted source), edit
-(coloured diff), codemode (highlighted script); other tools show their arguments and output. A
-command or path in the header is never cut with an ellipsis, it wraps. A running call says nothing
-there: its name pulses, the way a live thinking row does. Once it is done the right end says how
-long it took and how many lines it produced.
+`$...$` and `$$...$$` render with KaTeX. Code is highlighted with highlight.js, in the theme's own
+colours. Every tool call is one block, and each tool wears a colour the theme names (read blue, bash
+orange, edit magenta, and so on); when a theme repeats a hue, the later tool steps to another shade
+or lightness so that no two bars look alike. A running call is quieter, with a dashed edge and a
+trailing ellipsis; a failed one turns red, name and error together. Inside, tools get their own
+layout: bash (command and full output), read/write (highlighted source), edit (coloured diff),
+codemode (highlighted script); other tools show their arguments and output. Folded, the bar says what
+the call touched — a path, a command, a query — and nothing else. Opened, that line wraps instead of
+being cut.
 Output is never cut: long output scrolls inside the block, and pi's truncation note still names the
 full-output file. Images and errors from tool results are shown in the same block.
 
@@ -166,7 +167,9 @@ full-output file. Images and errors from tool results are shown in the same bloc
   home directory or `/tmp` through `/api/media`. Data URLs work too.
 - Sessions are pi's own, under `~/.pi/agent/sessions`.
 - Theme colors come from the current Omarchy theme (`colors.toml`); the font from `omarchy font
-  current`, which reads fontconfig. Both follow the desktop live: a new theme or font reaches the
+  current`, which reads fontconfig. The tool hues and the syntax palette are the theme's as well —
+  each borrows the colour of the same name — so the page keeps no palette of its own, and a light
+  theme gets a light page. Both follow the desktop live: a new theme or font reaches the
   open page without a restart. Every size is in `rem`, so the browser's own font-size setting
   scales the whole UI (rem and em; KaTeX keeps its own math fonts).
 - The line above the composer is the context meter: it fills with the share of the window in use,

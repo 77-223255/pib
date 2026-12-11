@@ -51,6 +51,7 @@ function readColors() {
 function themeFrom(colors) {
   const c = colors;
   return {
+    mode: c.mode === "light" ? "light" : "dark",
     bg: c.background || "#121212",
     bgDeep: c.dark_background || c.darker_background || "#0d0d0d",
     bgRaised: c.lighter_background || "#1e1e1e",
@@ -70,7 +71,129 @@ function themeFrom(colors) {
   };
 }
 
-let theme = themeFrom(readColors());
+// ---------------------------------------------------------------- tool colours
+
+// Tool colours are the theme's, so a desktop theme change repaints the
+// transcript with it. Each tool asks for the colour that suits it; when two of
+// them land on the same hue — a palette that repeats, or one where `blue` is an
+// orange — the later tool steps around the wheel instead of wearing the same
+// colour. On a theme with eight distinct hues nothing moves at all.
+const TOOL_HUES = {
+  read: "blue",
+  write: "green",
+  edit: "magenta",
+  bash: "orange",
+  grep: "cyan",
+  web: "accent",
+  codemode: "yellow",
+};
+
+// Far enough apart that two bars never read as the same colour at 18% wash.
+const MIN_HUE_GAP = 24;
+const MIN_L_GAP = 0.06;
+
+function hslOf(hex) {
+  const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(hex || "").trim());
+  if (!m) return null;
+  const s = m[1].length === 3 ? m[1].replace(/./g, (c) => c + c) : m[1];
+  const n = parseInt(s, 16);
+  const r = ((n >> 16) & 255) / 255;
+  const g = ((n >> 8) & 255) / 255;
+  const b = (n & 255) / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  if (max === min) return { h: 0, s: 0, l };
+  const d = max - min;
+  const sat = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+  const h =
+    max === r ? ((g - b) / d + (g < b ? 6 : 0)) * 60 : max === g ? ((b - r) / d + 2) * 60 : ((r - g) / d + 4) * 60;
+  return { h, s: sat, l };
+}
+
+function hexOf({ h, s, l }) {
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const hp = ((h % 360) + 360) % 360 / 60;
+  const x = c * (1 - Math.abs((hp % 2) - 1));
+  const [r, g, b] =
+    hp < 1 ? [c, x, 0] : hp < 2 ? [x, c, 0] : hp < 3 ? [0, c, x] : hp < 4 ? [0, x, c] : hp < 5 ? [x, 0, c] : [c, 0, x];
+  const m = l - c / 2;
+  const to = (v) => Math.round(Math.min(1, Math.max(0, v + m)) * 255).toString(16).padStart(2, "0");
+  return `#${to(r)}${to(g)}${to(b)}`;
+}
+
+const hueGap = (a, b) => {
+  const d = Math.abs(a - b) % 360;
+  return d > 180 ? 360 - d : d;
+};
+
+// Where a tool sits when the theme has no fresh hue for it: the same hue, a
+// step lighter or darker, then around the wheel.
+const SEATS = [
+  ...([0, 0.08, -0.08, 0.16, -0.16].map((dl) => ({ dh: 0, dl }))),
+  ...([35, -35, 70, -70, 105, -105, 140, -140, 175].map((dh) => ({ dh, dl: 0 }))),
+];
+
+// Hues for the tools, and the grey that everything unlisted wears. The theme
+// picks the colours; this only guarantees that no two tools look the same.
+function toolColors(t) {
+  const light = t.mode === "light";
+  const accent = hslOf(t.accent) || { h: 35, s: 0.6, l: 0.5 };
+  // Kept legible on this page: some themes ship colours meant for a background
+  // they are not on, and a stepped/rotated seat has no author behind it.
+  const clampL = (l) => (light ? Math.min(Math.max(l, 0.26), 0.52) : Math.min(Math.max(l, 0.34), 0.74));
+  const red = hslOf(t.red);
+  const seats = red ? [{ h: red.h, l: clampL(red.l) }] : [];
+  const out = {};
+  for (const [tool, name] of Object.entries(TOOL_HUES)) {
+    const source = hslOf(t[name]) || accent;
+    // A grey has no hue to give: borrow the theme's accent rather than turning
+    // grey into a saturated red at hue 0.
+    const base = source.s < 0.15 ? { h: accent.h, s: accent.s, l: source.l } : source;
+    const s = Math.max(base.s, 0.3);
+    let seat = null;
+    for (const { dh, dl } of SEATS) {
+      const h = (base.h + dh + 360) % 360;
+      const l = clampL(base.l + dl);
+      // Enough apart to tell at a glance: a different hue, or the same hue at
+      // a lightness the bar above it does not already use.
+      if (seats.every((o) => hueGap(o.h, h) >= MIN_HUE_GAP || Math.abs(o.l - l) >= MIN_L_GAP)) {
+        seat = { h, l };
+        break;
+      }
+    }
+    seat = seat || { h: base.h, l: clampL(base.l) };
+    seats.push(seat);
+    out[tool] = hexOf({ h: seat.h, s, l: seat.l });
+  }
+  out.other = t.dim;
+  return out;
+}
+
+// ---------------------------------------------------------------- syntax
+
+// Code is the theme too: each token role borrows the theme colour of the same
+// name, so a theme change repaints a diff and a fence along with the page.
+const SYNTAX = {
+  text: "fg",
+  subtext: "dim",
+  overlay: "faint",
+  red: "red",
+  green: "green",
+  yellow: "yellow",
+  blue: "blue",
+  mauve: "magenta",
+  teal: "cyan",
+  sky: "accent",
+  peach: "orange",
+  grey: "dim",
+};
+
+function syntaxColors(t) {
+  const out = {};
+  for (const [role, name] of Object.entries(SYNTAX)) out[role] = t[name] || t.fg;
+  return out;
+}
 
 function readFont() {
   if (process.env.PIB_FONT) return process.env.PIB_FONT;
@@ -88,7 +211,8 @@ function readFontStack() {
 }
 
 let mono = readFontStack();
-theme = { ...theme, mono };
+let theme = themeFrom(readColors());
+theme = { ...theme, syntax: syntaxColors(theme), tool: toolColors(theme), mono };
 
 try {
   const stateDir = path.dirname(THEME_DIR);
@@ -97,6 +221,8 @@ try {
     clearTimeout(timer);
     timer = setTimeout(() => {
       const next = { ...themeFrom(readColors()), mono };
+      next.syntax = syntaxColors(next);
+      next.tool = toolColors(next);
       if (JSON.stringify(next) !== JSON.stringify(theme)) {
         theme = next;
         broadcast({ type: "theme", theme });
@@ -854,6 +980,13 @@ function injectTheme(html) {
   --bg:${theme.bg};--bg-deep:${theme.bgDeep};--bg-raised:${theme.bgRaised};
   --fg:${theme.fg};--dim:${theme.dim};--faint:${theme.faint};
   --accent:${theme.accent};--sel:${theme.sel};--red:${theme.red};--green:${theme.green};
+  ${Object.entries(theme.tool)
+    .map(([k, v]) => `--tool-${k}:${v};`)
+    .join("")}
+  ${Object.entries(theme.syntax)
+    .map(([k, v]) => `--syn-${k}:${v};`)
+    .join("")}
+  --wash-mix:${theme.mode === "light" ? "26%" : "18%"};
   --mono:${theme.mono};
 }`;
   return html.replace("/* THEME */", vars);

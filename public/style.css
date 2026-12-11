@@ -489,22 +489,15 @@ body {
   --hue: var(--syn-grey);
   margin: 0;
   padding: 0.4em 0.8em 0.5em;
-  /* Done keeps the tool's own hue, dimmed almost to the background: the bar
-     still says which tool ran, the running one and the red one stand out. */
-  background: color-mix(in srgb, var(--hue) 20%, var(--bg));
-  background: hsl(from var(--hue) h calc(s * 0.35) 13%);
-}
-
-.tool.running {
-  background: color-mix(in srgb, var(--hue) 31%, var(--bg));
-  background: hsl(from var(--hue) h calc(s * 0.75) 23%);
+  /* One brightness for every call: the hue says which tool it was, the text
+     says what it is doing. A running bar is not louder than a finished one. */
+  background: color-mix(in srgb, var(--hue) 30%, var(--bg));
+  background: hsl(from var(--hue) h calc(s * 0.6) 20%);
 }
 
 .tool.err {
-  /* Same weight as a finished call, so a failed one is dark like the rest and
-     carries its state in the name instead of a bright block. */
-  background: color-mix(in srgb, var(--syn-red) 20%, var(--bg));
-  background: hsl(from var(--syn-red) h calc(s * 0.35) 13%);
+  background: color-mix(in srgb, var(--syn-red) 30%, var(--bg));
+  background: hsl(from var(--syn-red) h calc(s * 0.6) 20%);
 }
 
 .tool.err .name {

@@ -608,9 +608,10 @@
     return copyBlock(`<pre class="tool-code"><code${cls}>${esc(s)}</code></pre>`, lang);
   }
 
-  // A block says what it is on its top border — the label comes from the fence,
-  // the file extension, or a cheap sniff of the text, and `text` is what is
-  // left. Same pattern as GitHub's code header and Shiki's header transformer.
+  // A block says what it is on its top border: the label comes from the fence
+  // or from the file the tool touched, and raw output is just "text" — guessing
+  // a language from arbitrary output is wrong more often than it is right.
+  // Same shape as GitHub's code header and Shiki's header transformer.
   function copyBlock(html, label) {
     const text = html.replace(/<[^>]*>/g, "");
     if (!text.trim()) return "";
@@ -621,23 +622,11 @@
     );
   }
 
-  function sniffLang(text) {
-    const t = String(text || "").trim();
-    if (!t || t.length > 200000) return "";
-    if ((t[0] === "{" || t[0] === "[") && t.length > 1) {
-      try {
-        JSON.parse(t);
-        return "json";
-      } catch {}
-    }
-    if (t.startsWith("<?xml")) return "xml";
-    if (/^<([a-z][\w:-]*)[\s>/]/i.test(t) && /<\/[a-z][\w:-]*>/i.test(t)) return "xml";
-    return "";
-  }
+
 
   function outputHtml(b) {
     const text = cleanOutput(b.output, b.details);
-    return text ? copyBlock(`<pre class="tool-o">${esc(text)}</pre>`, sniffLang(text)) : "";
+    return text ? copyBlock(`<pre class="tool-o">${esc(text)}</pre>`, "") : "";
   }
 
   function outputLines(b) {

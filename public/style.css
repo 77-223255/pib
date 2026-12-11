@@ -175,6 +175,7 @@ body {
 
 .md pre {
   margin: 0.6em 0;
+  overscroll-behavior-x: contain;
   padding: 0.55em 0.85em;
   background: var(--bg-deep);
   border-left: 2px solid var(--sel);
@@ -251,6 +252,24 @@ body {
 
 .tool .cb pre {
   margin: 0;
+}
+
+/* On a phone a code block that scrolls sideways is a block whose right half
+   nobody reads: wrap it, and let the long tokens break. */
+@media (max-width: 768px) {
+  .md pre,
+  .tool-code,
+  .diff {
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
+    overflow-x: hidden;
+  }
+
+  /* A table keeps its columns and scrolls: squeezing them breaks the short
+     cells ("bas h") before it breaks the long one. */
+  .md table {
+    overscroll-behavior-x: contain;
+  }
 }
 
 @media (pointer: coarse) {
@@ -496,6 +515,7 @@ body {
 
 .tool-code {
   margin: 0.4em 0 0;
+  overscroll-behavior-x: contain;
   color: var(--syn-text);
   max-height: 28em;
   overflow: auto;

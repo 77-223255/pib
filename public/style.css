@@ -784,64 +784,22 @@ button.tool-h .tool-status {
 #status-right {
   flex: 0 1 auto;
   justify-content: flex-end;
+  gap: 0.9em;
   overflow: hidden;
 }
 
-#status .sep {
-  color: var(--sel);
-}
-
-#status-right .status-provider,
-#status-right .status-think {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 7px;
+/* A thinking level is one word in one colour: grey for off, then cool to warm
+   as the model is asked to think harder. Nothing moves. */
+.think-level,
+.pick-row .label.lv {
+  color: var(--lv);
 }
 
 .think-level {
-  --lv: var(--dim);
   display: inline-block;
-  -webkit-text-stroke: 0;
-  color: var(--lv);
-  background-image: linear-gradient(
-    90deg,
-    var(--lv) 0%,
-    var(--lv) 30%,
-    color-mix(in srgb, var(--lv) 25%, #ffffff) 50%,
-    var(--lv) 70%,
-    var(--lv) 100%
-  );
-  background-size: 200% 100%;
-  background-repeat: repeat-x;
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-  animation: marquee 3.2s linear infinite;
 }
 
-.think-level.level-max {
-  background-image: linear-gradient(
-    90deg,
-    #ff5f56,
-    #ff9f43,
-    #ffd75f,
-    #7ec46a,
-    #6aa9ff,
-    #8a7bff,
-    #c78bff,
-    #ff5f56
-  );
-  animation-duration: 4.2s;
-}
-
-@keyframes marquee {
-  from { background-position: 100% 0; }
-  to { background-position: -100% 0; }
-}
-
-/* Run indicator: the model name itself.
-   - running / thinking: the whole name breathes through the seven rainbow hues
-   - output: each character jumps hue in a stepped marquee (pixel-like) */
+/* The model name is plain grey; the run indicator is elsewhere. */
 #status-right .model {
   color: var(--dim);
 }
@@ -1238,7 +1196,7 @@ button.tool-h .tool-status {
 }
 
 @media (max-width: 620px) {
-  #status-right .status-provider {
+  #status-right .provider {
     display: none;
   }
 }

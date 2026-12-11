@@ -954,10 +954,10 @@
       const rightHtml =
         modelNameHtml(name) +
         (provider
-          ? `<span class="status-provider"><span class="sep">·</span><span class="provider">${esc(provider)}</span></span>`
+          ? `<span class="provider">${esc(provider)}</span>`
           : "") +
         (think
-          ? `<span class="status-think"><span class="sep">·</span><span class="think-level${think === "max" ? " level-max" : ""}" style="--lv:${thinkColor(think)}">${esc(THINK_LABEL[think] || think)}</span></span>`
+          ? `<span class="think-level" style="--lv:${thinkColor(think)}">${esc(THINK_LABEL[think] || think)}</span>`
           : "");
       // Rebuilding innerHTML restarts CSS animations, so only replace it when it changes.
       if (statusRight._html !== rightHtml) {
@@ -972,8 +972,7 @@
     if (document.title !== title) document.title = title;
   }
 
-  // The model name is the run indicator: a breathing rainbow while the agent
-  // works or thinks, a per-character rainbow marquee while it outputs text.
+  // The model name is plain: the run indicator is the word beside it.
   function modelNameHtml(name) {
     return `<span class="model">${esc(name)}</span>`;
   }
@@ -1563,7 +1562,15 @@
       index: P.index,
       row: (it, i) => {
         const cls = `pick-row${i === P.index ? " sel" : ""}${it.current ? " current" : ""}`;
-        if (P.kind !== "model") return `<div class="${cls}"><span class="label">${esc(it.label)}</span></div>`;
+        if (P.kind === "thinking")
+          // The level is picked by the colour it wears up in the status line.
+          return (
+            `<div class="${cls}">` +
+            `<span class="label lv" style="--lv:${thinkColor(it.value)}">${esc(it.label)}</span>` +
+            `</div>`
+          );
+        if (P.kind !== "model")
+          return `<div class="${cls}"><span class="label">${esc(it.label)}</span></div>`;
         return (
           `<div class="${cls}">` +
           `<span class="prov">${esc(it.provider)}</span>` +

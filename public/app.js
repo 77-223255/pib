@@ -68,21 +68,11 @@
     return url.startsWith("/api/") ? API + url.slice(4) : url;
   }
 
-  const PIB_COMMANDS = [
-    "/new",
-    "/resume",
-    "/compact",
-    "/name",
-    "/session",
-    "/thinking",
-    "/model",
-    "/copy",
-    "/add",
-    "/export",
-    "/quit",
-  ].map((name) => ({ name }));
+  const PIB_COMMANDS = ["/new", "/resume", "/compact", "/thinking", "/model", "/copy", "/add", "/quit"].map(
+    (name) => ({ name }),
+  );
 
-  const LOCAL_COMMANDS = new Set(["/compact", "/name", "/session", "/thinking", "/model", "/export"]);
+  const LOCAL_COMMANDS = new Set(["/compact", "/thinking", "/model"]);
 
   // ------------------------------------------------------------ text utils
 

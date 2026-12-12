@@ -835,7 +835,7 @@ async function stateForClient(rt) {
 
 // ---------------------------------------------------------------- local commands
 
-const LOCAL_COMMANDS = new Set(["compact", "name", "thinking", "model", "session", "export"]);
+const LOCAL_COMMANDS = new Set(["compact", "thinking", "model"]);
 
 async function handleCommand(rt, req, res) {
   const body = await readJson(req, res);
@@ -858,17 +858,6 @@ async function handleCommand(rt, req, res) {
           ? `: ${fmtCount(d.tokensBefore)} → ~${fmtCount(d.estimatedTokensAfter)} tokens`
           : "";
       return json(res, 200, { ok: true, note: `compacted${range}`, state: await stateForClient(rt) });
-    }
-
-    if (name === "name") {
-      if (rest) {
-        const r = await rpc(rt, { type: "set_session_name", name: rest });
-        if (!r.success) throw new Error(r.error || "rename failed");
-        return json(res, 200, { ok: true, note: `session name: ${rest}` });
-      }
-      const st = await rpc(rt, { type: "get_state" });
-      const current = st.success && st.data?.sessionName;
-      return json(res, 200, { ok: true, note: current ? `session name: ${current}` : "session has no name" });
     }
 
     if (name === "thinking") {
@@ -911,26 +900,6 @@ async function handleCommand(rt, req, res) {
       const r = await rpc(rt, { type: "set_model", provider, modelId });
       if (!r.success) throw new Error(r.error || "failed");
       return json(res, 200, { ok: true, note: `model: ${provider}/${modelId}`, state: await stateForClient(rt) });
-    }
-
-    if (name === "session") {
-      const r = await rpc(rt, { type: "get_session_stats" });
-      if (!r.success) throw new Error(r.error || "failed");
-      const d = r.data || {};
-      const ctx = d.contextUsage;
-      const note =
-        `${d.assistantMessages || 0} replies · ${fmtCount(d.tokens?.total || 0)} tokens · ` +
-        `$${(Number(d.cost) || 0).toFixed(4)}` +
-        (ctx && ctx.percent != null ? ` · ctx ${ctx.percent}%` : "") +
-        ` · ${String(d.sessionId || "").slice(0, 8)}`;
-      return json(res, 200, { ok: true, note });
-    }
-
-    if (name === "export") {
-      const result = await rpc(rt, rest ? { type: "export_html", outputPath: rest } : { type: "export_html" }, 120000);
-      if (!result.success) throw new Error(result.error || "export failed");
-      const path = result.data?.path || rest || "";
-      return json(res, 200, { ok: true, note: path ? `exported: ${path}` : "session exported" });
     }
 
   } catch (e) {

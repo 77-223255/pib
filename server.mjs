@@ -306,7 +306,6 @@ const SESSION_METHODS = {
   "/command": "POST",
   "/models": "GET",
   "/thinking": "GET",
-  "/commands": "GET",
 };
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -1191,20 +1190,6 @@ async function handleSessionRoute(rt, req, res, url, sub) {
         ok: true,
         current: (state.success && state.data?.thinkingLevel) || null,
         levels: (available.success && available.data?.levels) || [],
-      });
-    } catch (e) {
-      return json(res, 500, { ok: false, error: String(e.message || e) });
-    }
-  }
-
-  if (req.method === "GET" && sub === "/commands") {
-    rt.lastUsed = Date.now();
-    try {
-      const result = await rpc(rt, { type: "get_commands" });
-      const commands = (result.success && result.data?.commands) || [];
-      return json(res, 200, {
-        ok: true,
-        commands: commands.map((c) => ({ name: c.name, description: c.description || "", source: c.source || "" })),
       });
     } catch (e) {
       return json(res, 500, { ok: false, error: String(e.message || e) });

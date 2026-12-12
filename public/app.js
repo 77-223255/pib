@@ -53,7 +53,7 @@
   };
 
   const R = { open: false, loading: false, all: [], scope: "cwd", items: [], index: 0, pendingDelete: null, error: "" };
-  const C = { open: false, items: [], index: 0, all: null };
+  const C = { open: false, items: [], index: 0 };
   const P = { open: false, kind: null, all: [], items: [], query: "", index: 0, loading: false, error: "" };
 
   // One window, one session: the URL names it. "/" mints a new one; every
@@ -1286,32 +1286,6 @@
 
   // ------------------------------------------------------------ slash completion
 
-  let commandsPromise = null;
-
-  function ensureCommands() {
-    if (!commandsPromise) {
-      commandsPromise = (async () => {
-        C.all = [...PIB_COMMANDS];
-        try {
-          const data = await get("/api/commands");
-          if (data.ok) {
-            const seen = new Set(C.all.map((c) => c.name));
-            for (const c of data.commands || []) {
-              // Extension commands want terminal dialogs; pib auto-cancels those.
-              // Skills are rarely invoked by slash, so keep them out of the menu.
-              if (c.source === "extension" || c.source === "skill") continue;
-              const name = "/" + c.name;
-              if (seen.has(name)) continue;
-              seen.add(name);
-              C.all.push({ name });
-            }
-          }
-        } catch {}
-      })();
-    }
-    return commandsPromise;
-  }
-
   // The three panels are the same list: rows, one highlighted, an empty or
   // loading line, and an error under it.
   function renderPanel(cfg) {
@@ -1386,21 +1360,17 @@
       return;
     }
     const prefix = raw.trim().toLowerCase();
-    ensureCommands().then(() => {
-      const current = input.value;
-      if (R.open || !current.startsWith("/") || current.includes(" ")) return;
-      const items = C.all.filter((c) => fuzzyIncludes(prefix, c.name));
-      if (!items.length) {
-        closeSlash();
-        return;
-      }
-      C.items = items;
-      if (!C.open) C.index = 0;
-      C.index = Math.min(C.index, items.length - 1);
-      C.open = true;
-      updateJump();
-      renderSlash();
-    });
+    const items = PIB_COMMANDS.filter((c) => fuzzyIncludes(prefix, c.name));
+    if (!items.length) {
+      closeSlash();
+      return;
+    }
+    C.items = items;
+    if (!C.open) C.index = 0;
+    C.index = Math.min(C.index, items.length - 1);
+    C.open = true;
+    updateJump();
+    renderSlash();
   }
 
   function moveSlash(delta) {

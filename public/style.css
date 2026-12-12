@@ -13,7 +13,6 @@
   --syn-mauve: var(--magenta, #d3869b);
   --syn-teal: var(--cyan, #89b482);
   --syn-sky: var(--accent, #7fb4ca);
-  --syn-grey: var(--dim, #928374);
   --syn-text: var(--fg, #d4be98);
   --syn-subtext: var(--dim, #928374);
   --syn-overlay: var(--faint, #7c6f64);
@@ -96,7 +95,6 @@ body {
      thinking line and a tool call, and inside a tool call as well. A length,
      not an em, so the smaller type of a card cannot shrink its own gap. */
   --row-gap: 0.4rem;
-  --meta: color-mix(in srgb, var(--fg) 58%, var(--bg));
   overflow-y: auto;
   overflow-x: hidden;
   touch-action: pan-y;

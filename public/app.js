@@ -42,14 +42,13 @@
     phase: "idle",
     cwd: "",
     home: "",
-    theme: null,
     contextTokens: 0,
     pending: [],
     blocks: [],
     images: [],
     instance: null,
     sessionId: null,
-    history: { session: "", count: 0 },
+    history: { count: 0 },
   };
 
   const R = { open: false, loading: false, all: [], scope: "cwd", items: [], index: 0, pendingDelete: null, error: "" };
@@ -1144,8 +1143,8 @@
     const model = S.model || {};
     const name = model.name || model.id || "pi";
     const provider = model.provider || "";
-    const window = Number(model.contextWindow) || 0;
-    const pct = window ? Math.min(100, (S.contextTokens / window) * 100) : 0;
+    const contextWindow = Number(model.contextWindow) || 0;
+    const pct = contextWindow ? Math.min(100, (S.contextTokens / contextWindow) * 100) : 0;
     const meter = pct.toFixed(1);
     if (progressBar._pct !== meter) {
       progressBar._pct = meter;
@@ -1155,8 +1154,7 @@
     // Nothing moves on its own: the line grows with the context and stops.
     if (progress.className !== level) progress.className = level;
     const think = S.thinking || "";
-    const phase = S.streaming ? S.phase || "running" : "idle";
-    const running = phase !== "idle";
+    const running = S.streaming;
 
     const leftHtml = `<span class="status-cwd">${esc(shortenPath(S.cwd, 3))}</span>`;
     if (statusLeft._html !== leftHtml) {
@@ -1164,7 +1162,7 @@
       statusLeft._html = leftHtml;
     }
 
-    const rightKey = [name, phase, provider, think].join("\u0000");
+    const rightKey = [name, provider, think].join("\u0000");
     if (statusRight._key !== rightKey) {
       const rightHtml =
         modelNameHtml(name) +
@@ -1187,7 +1185,7 @@
     if (document.title !== title) document.title = title;
   }
 
-  // The model name is plain: the run indicator is the word beside it.
+  // The model name is plain; the stop button is the run indicator.
   function modelNameHtml(name) {
     return `<span class="model">${esc(name)}</span>`;
   }
@@ -1195,7 +1193,6 @@
 
   function applyTheme(t) {
     if (!t) return;
-    S.theme = t;
     statusRight._key = null;
     const root = document.documentElement.style;
     const map = {
@@ -1869,7 +1866,7 @@
       const data = await get("/api/sessions");
       R.all = (data.sessions || []).map((s) => ({
         ...s,
-        current: s.id === (S.sessionId || S.history.session || SID),
+        current: s.id === (S.sessionId || SID),
       }));
       applyResumeFilter();
     } catch (err) {
@@ -1990,32 +1987,28 @@
         push(m);
       }
       S.history.count = d.count || S.history.count;
-      if (d.state && d.state.sessionId) S.history.session = d.state.sessionId;
-      if (d.queue) reconcileQueued([...(d.queue.steering || []), ...(d.queue.followUp || [])]);
-      updateStatus();
-      return;
-    }
-    S.messages = fromPiMessages(d.messages || []);
-    for (const m of S.messages) m.live = false;
-    S.history.count = d.count || S.messages.length;
-    if (d.state && d.state.sessionId) S.history.session = d.state.sessionId;
-    if (d.omitted) S.messages.unshift({ role: "note", text: `${d.omitted} earlier messages not shown` });
-    contextFromMessages(d.messages || []);
-    if (d.queue) reconcileQueued([...(d.queue.steering || []), ...(d.queue.followUp || [])]);
-    if (d.error) S.messages.push({ role: "note", tone: "err", text: d.error });
-    else if (d.dead) S.messages.push({ role: "note", tone: "err", text: "pi is not running — restart pib" });
-    if (S.streaming) {
-      const last = S.messages[S.messages.length - 1];
-      if (last && last.role === "assistant" && !last.stopReason) {
-        last.live = true;
-        // The tool the turn is in the middle of is not "done" just because the
-        // page was loaded after it started: say it is still out.
-        for (const b of last.blocks || []) if (b.kind === "tool" && b.noResult) b.running = true;
+    } else {
+      S.messages = fromPiMessages(d.messages || []);
+      for (const m of S.messages) m.live = false;
+      S.history.count = d.count || S.messages.length;
+      if (d.omitted) S.messages.unshift({ role: "note", text: `${d.omitted} earlier messages not shown` });
+      contextFromMessages(d.messages || []);
+      if (d.error) S.messages.push({ role: "note", tone: "err", text: d.error });
+      else if (d.dead) S.messages.push({ role: "note", tone: "err", text: "pi is not running — restart pib" });
+      if (S.streaming) {
+        const last = S.messages[S.messages.length - 1];
+        if (last && last.role === "assistant" && !last.stopReason) {
+          last.live = true;
+          // The tool the turn is in the middle of is not "done" just because the
+          // page was loaded after it started: say it is still out.
+          for (const b of last.blocks || []) if (b.kind === "tool" && b.noResult) b.running = true;
+        }
       }
+      renderAll();
     }
-    renderAll();
+    if (d.queue) reconcileQueued([...(d.queue.steering || []), ...(d.queue.followUp || [])]);
     updateStatus();
-    if (!R.open && !C.open && !P.open) input.focus({ preventScroll: true });
+    if (!d.append && !R.open && !C.open && !P.open) input.focus({ preventScroll: true });
   }
 
   function onMessageStart(message) {
@@ -2528,7 +2521,7 @@
       old.close();
     }
     const es = new EventSource(
-      apiUrl(`/api/events?since=${S.history.count}&session=${encodeURIComponent(S.history.session)}`),
+      apiUrl(`/api/events?since=${S.history.count}&session=${encodeURIComponent(S.sessionId || "")}`),
     );
     source = es;
     es.onmessage = (event) => {

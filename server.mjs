@@ -936,6 +936,11 @@ async function handleStop(rt, req, res) {
   // before aborting, so the client can put them back in the editor.
   rt.lastUsed = Date.now();
   let cleared = [];
+  // A waiting auto-retry is not a running operation, so abort() alone can
+  // return while the retry timer is still scheduled.
+  try {
+    await rpc(rt, { type: "abort_retry" }, 10000);
+  } catch {}
   try {
     const q = await rpc(rt, { type: "clear_queue" }, 10000);
     if (q.success && q.data) {

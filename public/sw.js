@@ -1,7 +1,9 @@
 // pib streams its events over SSE and revalidates every asset with an ETag, so
-// the shell is the only thing worth keeping: with it, a dead tunnel shows the
-// app instead of the browser's error page.
-const CACHE = "pib-shell-1";
+// the shell is the only thing that makes a dead tunnel paint. Navigation
+// responses are not cached: one page per session URL would accumulate. Static
+// responses are cached as they are fetched, so fonts and vendor files work
+// offline too.
+const CACHE = "pib-shell-2";
 const SHELL = [
   "/",
   "/style.css",
@@ -45,7 +47,7 @@ self.addEventListener("fetch", (event) => {
     (async () => {
       try {
         const res = await fetch(req);
-        if (res.ok) {
+        if (res.ok && req.mode !== "navigate") {
           const cache = await caches.open(CACHE);
           cache.put(req, res.clone());
         }

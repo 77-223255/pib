@@ -3,6 +3,8 @@
 A minimal, terminal-like web UI for the [pi](https://pi.dev) coding agent. Input, send, stop.
 Markdown, LaTeX, tool calls, images. No sidebar, no settings, no extra panels.
 
+[![version](https://img.shields.io/github/v/tag/77-223255/pib?label=version&color=8a8a8d)](https://github.com/77-223255/pib/tags)
+
 ![pib](docs/hero.png)
 
 ## Install

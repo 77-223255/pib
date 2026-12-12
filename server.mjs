@@ -931,8 +931,8 @@ async function handleSend(rt, req, res) {
 }
 
 async function handleStop(rt, req, res) {
-  // pi's interactive Esc behavior: pull queued messages out of the queue
-  // before aborting, so the client can put them back in the editor.
+  // pi's interactive Esc behavior: cancel a waiting retry, pull queued
+  // messages out, then abort, so the client can put them back in the editor.
   rt.lastUsed = Date.now();
   let cleared = [];
   // A waiting auto-retry is not a running operation, so abort() alone can

@@ -1,6 +1,6 @@
 {
   "name": "pib",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Minimal terminal-like web UI for the pi coding agent: input, send, stop, LaTeX, images.",
   "type": "module",

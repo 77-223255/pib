@@ -1973,16 +1973,16 @@
     S.sessionId = d.state?.sessionId || S.sessionId;
     S.streaming = Boolean(d.state?.isStreaming);
     S.phase = S.streaming ? "running" : "idle";
+    const shownPrompts = new Set(S.pending.filter((q) => q.shown).map((q) => q.text));
     S.pending = [];
     applyTheme(d.theme);
     if (d.append) {
-      // Only what arrived while this page was away. Drop the answers that were
-      // still streaming (the replay rebuilds them) and any bubble whose prompt
-      // is now in the history.
+      // Only what arrived while this page was away. Drop answers that were
+      // still streaming (the replay rebuilds them), and prompts that were
+      // already shown and are now in the history.
       while (S.messages.length && S.messages[S.messages.length - 1].live) S.messages.pop();
-      const shown = new Set(S.pending.filter((q) => q.shown).map((q) => q.text));
       for (const m of fromPiMessages(d.messages || [])) {
-        if (m.role === "user" && shown.has(m.text)) continue;
+        if (m.role === "user" && shownPrompts.has(m.text)) continue;
         m.live = false;
         push(m);
       }

@@ -1533,15 +1533,12 @@ async function route(req, res) {
   }
 
   if (req.method === "GET" && pathname === "/api/health") {
-    let viewers = 0;
-    for (const rt of runtimes.values()) viewers += rt.clients.size;
     return json(res, 200, {
       ok: true,
       pid: process.pid,
       cwd: CWD,
       port: actualPort,
       sessions: runtimes.size,
-      viewers,
     });
   }
 

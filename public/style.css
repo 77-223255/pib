@@ -501,20 +501,6 @@ body {
 }
 
 
-/* The numbers close the row on the right, in the tool bars' own voice: the
-   duration bright, the count dim. */
-.think-status {
-  display: inline-flex;
-  gap: 0.6em;
-  margin-left: auto;
-  color: var(--meta);
-  white-space: nowrap;
-}
-
-.think-status .dur {
-  color: var(--fg);
-}
-
 .think-h:hover .name {
   color: var(--fg);
 }

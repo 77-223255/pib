@@ -315,10 +315,6 @@
         if (m.display !== false) {
           out.push({ role: "custom", label: m.customType || "custom", text: textOf(m.content), images: imagesOf(m.content) });
         }
-      } else if (m.role === "branchSummary") {
-        out.push({ role: "summary", label: "branch summary", text: m.summary || "" });
-      } else if (m.role === "compactionSummary") {
-        out.push({ role: "summary", label: `context compacted (${fmtTokens(m.tokensBefore || 0)})`, text: m.summary || "" });
       }
     }
     return out;
@@ -1945,14 +1941,6 @@
       if (message.display !== false) {
         push({ role: "custom", label: message.customType || "custom", text: textOf(message.content), images: imagesOf(message.content) });
       }
-      return;
-    }
-    if (message.role === "branchSummary") {
-      push({ role: "summary", label: "branch summary", text: message.summary || "" });
-      return;
-    }
-    if (message.role === "compactionSummary") {
-      push({ role: "summary", label: "context compacted", text: message.summary || "" });
       return;
     }
     if (message.role === "assistant") {

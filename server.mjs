@@ -991,26 +991,15 @@ async function handleStop(rt, req, res) {
 // ---------------------------------------------------------------- hello and viewer
 
 // Keep the most recent user turns. A turn starts at a user message and runs
-// until the next user message; a compaction/branch summary immediately before
-// the window is kept as a prefix so the transcript still says why it starts
-// where it does.
+// until the next user message. Compaction summaries are omitted entirely:
+// they are context for pi, not something pib shows.
 function recentTurns(messages) {
   const starts = [];
   for (let i = 0; i < messages.length; i++) {
     if (messages[i]?.role === "user") starts.push(i);
   }
   if (starts.length <= RECENT_TURNS) return messages.slice();
-  const start = starts[starts.length - RECENT_TURNS];
-  const kept = messages.slice(start);
-  // Keep the nearest summary as a prefix, but do not drag in the turns that
-  // sit between that summary and the three turns being shown.
-  for (let i = start - 1; i >= 0; i--) {
-    const role = messages[i]?.role;
-    if (role === "compactionSummary" || role === "branchSummary") {
-      kept.unshift(messages[i]);
-      break;
-    }
-  }
+  const kept = messages.slice(starts[starts.length - RECENT_TURNS]);
   while (kept.length && kept[0]?.role === "toolResult") kept.shift();
   return kept;
 }
@@ -1040,7 +1029,9 @@ async function bootstrap(rt, client) {
     // between here and the hello.
     epoch = messages.atSeq ?? rt.eventSeq;
     if (client.closed) return;
-    const all = (messages.success && messages.data?.messages) || [];
+    const all = ((messages.success && messages.data?.messages) || []).filter(
+      (m) => m?.role !== "compactionSummary" && m?.role !== "branchSummary",
+    );
     // The page shows the most recent turns; the session file and the agent's
     // own context still have the rest.
     const kept = recentTurns(all);

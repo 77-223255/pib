@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// pib — open the pib web page, stop it, or reload it. That is the whole CLI.
+// pib — start the pib web page, stop it, or reload it. That is the whole CLI.
 import { spawn } from "node:child_process";
 import { closeSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -14,8 +14,6 @@ const CACHE = path.join(process.env.XDG_CACHE_HOME || path.join(homedir(), ".cac
 const RECORD = path.join(CACHE, "server.json");
 const LOG = path.join(CACHE, "pib.log");
 const BASE_PORT = Number(process.env.PIB_PORT || 4780);
-const NO_OPEN = /^(1|true|yes|on)$/i.test(process.env.PIB_NO_OPEN || "");
-
 const command = process.argv[2] || "open";
 
 if (command === "stop") {
@@ -50,7 +48,6 @@ async function open() {
     const id = await mint(record.port, cwd);
     const url = id ? `${record.url}/s/${id}` : record.url;
     console.log(`pib: ${url}  (${cwd})`);
-    openBrowser(url);
     return;
   }
   if (record && isPibServer(record.pid)) {
@@ -89,7 +86,6 @@ async function open() {
       const page = id ? `${url}/s/${id}` : url;
       if (!id) console.error("pib: could not create a session; opening the page anyway");
       console.log(`pib: ${page}  (${cwd})`);
-      openBrowser(page);
       return;
     }
     if (child.exitCode !== null) break;
@@ -263,15 +259,6 @@ function freePort(start) {
     };
     tryNext();
   });
-}
-
-function openBrowser(url) {
-  if (NO_OPEN) return;
-  try {
-    spawn("xdg-open", [url], { detached: true, stdio: "ignore" })
-      .on("error", () => {})
-      .unref();
-  } catch {}
 }
 
 function tailLog() {

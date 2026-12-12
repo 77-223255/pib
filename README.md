@@ -108,4 +108,4 @@ Keep it on `serve` and never `funnel`.
   content, so a reload paints from cache instead of waiting for the stylesheet; the service worker is
   network-first with a cache behind it, so a dead tunnel still shows the last shell.
 - Binds `127.0.0.1` and checks the `Origin` header on POST. `PIB_PORT`, `PIB_MODEL`, `PIB_PROVIDER`,
-  `PIB_SESSION_IDLE` (seconds; `off` keeps idle sessions open) and `PIB_NO_OPEN` change the defaults.
+  `PIB_SESSION_IDLE` (seconds; `off` keeps idle sessions open) change the defaults.

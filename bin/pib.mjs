@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// pib — open the pib web page, or stop it. That is the whole CLI.
+// pib — open the pib web page, stop it, or reload it. That is the whole CLI.
 import { spawn } from "node:child_process";
 import { closeSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -19,13 +19,19 @@ const NO_OPEN = /^(1|true|yes|on)$/i.test(process.env.PIB_NO_OPEN || "");
 const command = process.argv[2] || "open";
 
 if (command === "stop") {
-  await stop();
+  process.exit((await stop()) ? 0 : 1);
+}
+
+if (command === "reload") {
+  if (!(await stop())) process.exit(1);
+  await open();
   process.exit(0);
 }
 
 if (command !== "open" && command !== "start") {
-  console.error("usage: pib        open the pib page (starts it if needed)");
-  console.error("       pib stop   stop the running pib");
+  console.error("usage: pib         open the pib page (starts it if needed)");
+  console.error("       pib stop    stop the running pib and wait for it to finish");
+  console.error("       pib reload  stop gracefully, then open a new pib");
   process.exit(2);
 }
 
@@ -46,6 +52,11 @@ async function open() {
     console.log(`pib: ${url}  (${cwd})`);
     openBrowser(url);
     return;
+  }
+  if (record && isPibServer(record.pid)) {
+    // The health endpoint stops listening as soon as shutdown begins. The
+    // process is still alive while pi is finishing a run or a compaction.
+    await waitForExit(record.pid, "pib: pib is stopping...");
   }
   if (record) rmSync(RECORD, { force: true });
 
@@ -96,48 +107,38 @@ async function open() {
 // ------------------------------------------------------------------ stop
 
 async function stop() {
+  const started = Date.now();
   const record = readRecord();
   if (!record) {
     console.log("pib: not running");
-    return;
+    return true;
   }
-  const live = await liveRecord(record);
-  if (!live) {
+  let pid = isPibServer(record.pid) ? record.pid : null;
+  if (!pid) {
+    const live = await liveRecord(record);
+    pid = live?.pid ?? null;
+  }
+  if (!pid) {
     rmSync(RECORD, { force: true });
     console.log("pib: not running");
-    return;
+    return true;
   }
   try {
-    // The server is spawned detached, so it is the leader of a group that also
-    // holds pi and whatever pi is running; SIGKILL on the leader alone orphans
-    // them and the next `pib` starts a second agent in the same directory.
-    process.kill(-live.pid, "SIGTERM");
-  } catch {
-    try {
-      process.kill(live.pid, "SIGTERM");
-    } catch {}
+    // The server owns every pi child; signal only the server so it can close
+    // their stdin and let pi finish its pending work in its own time.
+    process.kill(pid, "SIGTERM");
+  } catch (e) {
+    if (e.code !== "ESRCH") {
+      console.error(`pib: could not stop pid ${pid}: ${e.message || e}`);
+      return false;
+    }
   }
   // Wait for the process itself, not for its port: the server stops listening
-  // the moment it gets the signal, while pi is still shutting down behind it.
-  const deadline = Date.now() + 6000;
-  while (Date.now() < deadline) {
-    if (!isRunning(live.pid)) break;
-    await sleep(120);
-  }
-  // Still alive after the grace period: force it down before dropping the record.
-  if (isRunning(live.pid)) {
-    try {
-      process.kill(-live.pid, "SIGKILL");
-    } catch {
-      try {
-        process.kill(live.pid, "SIGKILL");
-      } catch {}
-    }
-    const hardStop = Date.now() + 1500;
-    while (Date.now() < hardStop && isRunning(live.pid)) await sleep(60);
-  }
+  // as soon as shutdown begins, while pi is still finishing behind it.
+  await waitForExit(pid, "pib: stopping...");
   rmSync(RECORD, { force: true });
-  console.log(`pib: stopped ${record.url}  (${record.cwd})`);
+  console.log(`pib: stop successfully in ${formatDuration(Date.now() - started)}`);
+  return true;
 }
 
 // ------------------------------------------------------------------ helpers
@@ -206,6 +207,42 @@ function isRunning(pid) {
   } catch (e) {
     return e.code === "EPERM";
   }
+}
+
+function isPibServer(pid) {
+  try {
+    const args = readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0");
+    return args.includes(SERVER);
+  } catch {
+    return false;
+  }
+}
+
+function formatDuration(ms) {
+  return `${(ms / 1000).toFixed(1)}s`;
+}
+
+async function waitForExit(pid, label) {
+  if (!isRunning(pid)) return;
+  const started = Date.now();
+  const frames = ["-", "\\", "|", "/"];
+  const tty = Boolean(process.stdout.isTTY);
+  let frame = 0;
+  let timer = null;
+  const paint = () => {
+    if (!tty) return;
+    const line = `${label} ${frames[frame++ % frames.length]} ${formatDuration(Date.now() - started)}`;
+    process.stdout.write(`\r${line}`);
+  };
+  if (tty) {
+    paint();
+    timer = setInterval(paint, 120);
+  } else {
+    console.log(label);
+  }
+  while (isRunning(pid)) await sleep(120);
+  if (timer) clearInterval(timer);
+  if (tty) process.stdout.write("\r\x1b[2K");
 }
 
 function freePort(start) {

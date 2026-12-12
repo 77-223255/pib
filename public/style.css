@@ -204,6 +204,9 @@ body {
 .msg {
   content-visibility: auto;
   contain-intrinsic-size: auto 120px;
+  /* content-visibility adds paint containment; outside list markers sit in
+     the message's left padding and would be clipped by that box. */
+  overflow-clip-margin: 2em;
 }
 
 .md {

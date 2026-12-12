@@ -42,13 +42,12 @@
     phase: "idle",
     cwd: "",
     home: "",
-    contextTokens: 0,
+    contextUsage: null,
     pending: [],
     blocks: [],
     images: [],
     instance: null,
     sessionId: null,
-    history: { count: 0 },
   };
 
   const R = { open: false, loading: false, all: [], scope: "cwd", items: [], index: 0, pendingDelete: null, error: "" };
@@ -60,14 +59,14 @@
   const pageMatch = /^\/s\/([^/]+)\/?$/.exec(location.pathname);
   let SID = pageMatch ? decodeURIComponent(pageMatch[1]) : "";
   let API = SID ? `/api/s/${encodeURIComponent(SID)}` : "";
-  const GLOBAL_API = /^\/api\/(sessions|session\/delete|quit|health|media)(?:[/?]|$)/;
+  const GLOBAL_API = /^\/api\/(sessions|session\/delete|health|media)(?:[/?]|$)/;
   function apiUrl(url) {
     if (!API) return url;
     if (GLOBAL_API.test(url)) return url;
     return url.startsWith("/api/") ? API + url.slice(4) : url;
   }
 
-  const PIB_COMMANDS = ["/new", "/resume", "/compact", "/thinking", "/model", "/add", "/quit"].map(
+  const PIB_COMMANDS = ["/new", "/resume", "/compact", "/thinking", "/model", "/add"].map(
     (name) => ({ name }),
   );
 
@@ -279,11 +278,7 @@
           output: r ? r.output || "" : "",
           images: r ? r.images || [] : [],
           details: r ? r.details : undefined,
-          durationMs: r ? r.durationMs : undefined,
           isError: Boolean(r && r.isError),
-          // A tool call in the history without its result (an aborted turn,
-          // or a page loaded while the tool was still out) is not "done".
-          noResult: !r,
         });
       }
     }
@@ -298,12 +293,10 @@
           output: textOf(m.content),
           images: imagesOf(m.content),
           details: m.details,
-          durationMs: m.durationMs,
           isError: m.isError,
         });
       }
     }
-    const used = new Set();
     const out = [];
     for (const m of messages) {
       if (!m) continue;
@@ -311,7 +304,6 @@
         out.push({ role: "user", text: textOf(m.content), images: imagesOf(m.content) });
       } else if (m.role === "assistant") {
         const blocks = blocksFrom(m.content, results);
-        for (const b of blocks) if (b.kind === "tool" && b.id) used.add(b.id);
         out.push({
           role: "assistant",
           blocks,
@@ -329,26 +321,6 @@
         out.push({ role: "summary", label: `context compacted (${fmtTokens(m.tokensBefore || 0)})`, text: m.summary || "" });
       }
     }
-    for (const m of messages) {
-      if (m && m.role === "toolResult" && !used.has(m.toolCallId)) {
-        out.push({
-          role: "assistant",
-          live: false,
-          blocks: [
-            {
-              kind: "tool",
-              id: m.toolCallId,
-              name: m.toolName,
-              args: {},
-              output: textOf(m.content),
-              images: imagesOf(m.content),
-              details: m.details,
-              isError: Boolean(m.isError),
-            },
-          ],
-        });
-      }
-    }
     return out;
   }
 
@@ -362,7 +334,6 @@
             output: b.output,
             images: b.images,
             details: b.details,
-            durationMs: b.durationMs,
             isError: b.isError,
           });
         }
@@ -395,25 +366,11 @@
 
   // ------------------------------------------------------------ usage
 
-  function usageTokens(u) {
-    if (!u) return 0;
-    return u.totalTokens || (u.input || 0) + (u.cacheRead || 0) + (u.cacheWrite || 0) + (u.output || 0);
-  }
-
   function fmtTokens(n) {
     n = Number(n) || 0;
     if (n >= 1e6) return (n / 1e6).toFixed(1).replace(/\.0$/, "") + "M";
     if (n >= 1e3) return Math.round(n / 1e3) + "k";
     return String(Math.round(n));
-  }
-
-  function contextFromMessages(messages) {
-    let ctx = 0;
-    for (const m of messages || []) {
-      if (!m || m.role !== "assistant") continue;
-      if (m.usage) ctx = usageTokens(m.usage);
-    }
-    if (ctx) S.contextTokens = ctx;
   }
 
   // ------------------------------------------------------------ colors
@@ -701,7 +658,6 @@
           b._cRunning !== b.running ||
           b._cError !== b.isError ||
           b._cOutput !== b.output ||
-          b._cDuration !== b.durationMs ||
           b._cDetails !== b.details ||
           b._cImages !== b.images
         ) {
@@ -712,7 +668,6 @@
           b._cRunning = b.running;
           b._cError = b.isError;
           b._cOutput = b.output;
-          b._cDuration = b.durationMs;
           b._cDetails = b.details;
           b._cImages = b.images;
         }
@@ -1051,31 +1006,6 @@
   }
   const scrolling = () => gesture !== 0;
 
-  // Everything stays in S.messages (the session file has it all); only the
-  // newest part is kept in the page. The limit is the weight of the rendered
-  // HTML, not a message count: one pasted file is worth a hundred short turns.
-  const DOM_BUDGET = 1500 * 1000;
-  const DOM_KEEP = 30;
-
-  function trimTranscript() {
-    const live = S.messages.filter((m) => m._node);
-    let total = live.reduce((n, m) => n + (m._bytes || 0), 0);
-    let cut = 0;
-    while (total > DOM_BUDGET && live.length - cut > DOM_KEEP) {
-      const m = live[cut++];
-      total -= m._bytes || 0;
-      m._node.remove();
-      m._node = null;
-    }
-    if (cut && !transcript._cut) {
-      const note = document.createElement("div");
-      note.className = "msg";
-      note.innerHTML = `<div class="note">earlier messages are in the session file</div>`;
-      transcript.prepend(note);
-      transcript._cut = true;
-    }
-  }
-
   function push(msg) {
     const pinned = stick;
     const node = document.createElement("div");
@@ -1085,7 +1015,6 @@
     S.messages.push(msg);
     paint(node, msg);
     if (!reduced()) reveal(node, 8);
-    trimTranscript();
     if (pinned && !scrolling()) pinBottom();
     return msg;
   }
@@ -1100,7 +1029,6 @@
 
   function renderAll() {
     transcript.innerHTML = "";
-    transcript._cut = false;
     quiet = true;
     const frag = document.createDocumentFragment();
     for (const msg of S.messages) {
@@ -1112,7 +1040,6 @@
     }
     transcript.appendChild(frag);
     quiet = false;
-    trimTranscript();
     renderQueued();
     stick = true;
     pinBottom();
@@ -1143,8 +1070,8 @@
     const model = S.model || {};
     const name = model.name || model.id || "pi";
     const provider = model.provider || "";
-    const contextWindow = Number(model.contextWindow) || 0;
-    const pct = contextWindow ? Math.min(100, (S.contextTokens / contextWindow) * 100) : 0;
+    const percent = Number(S.contextUsage?.percent);
+    const pct = Number.isFinite(percent) ? Math.min(100, percent) : 0;
     const meter = pct.toFixed(1);
     if (progressBar._pct !== meter) {
       progressBar._pct = meter;
@@ -1416,7 +1343,9 @@
       return;
     }
     if (plain && command === "/quit") {
-      await quitServer();
+      input.value = "";
+      grow();
+      push({ role: "note", text: "stopping is terminal-only: run `pib stop`" });
       return;
     }
     if (plain && command === "/add") {
@@ -1565,29 +1494,6 @@
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.ok) throw new Error(data.error || String(res.status));
     return data;
-  }
-
-  async function quitServer() {
-    // One window is one session, but /quit is still the whole app: make the
-    // cost of stopping every other window explicit before sending it.
-    input.value = "";
-    grow();
-    if (!window.confirm("Quit pib?\n\nThis stops the server and closes every open session. The session files are kept.")) {
-      return;
-    }
-    try {
-      await post("/api/quit");
-    } catch {}
-    try {
-      source?.close();
-    } catch {}
-    S.streaming = false;
-    S.pending = [];
-    renderQueued();
-    input.disabled = true;
-    input.blur();
-    updateStatus();
-    push({ role: "note", text: "pib stopped — run `pib` to start it again" });
   }
 
   async function stop() {
@@ -1973,42 +1879,18 @@
     S.sessionId = d.state?.sessionId || S.sessionId;
     S.streaming = Boolean(d.state?.isStreaming);
     S.phase = S.streaming ? "running" : "idle";
-    const shownPrompts = new Set(S.pending.filter((q) => q.shown).map((q) => q.text));
+    S.contextUsage = d.contextUsage || null;
     S.pending = [];
     applyTheme(d.theme);
-    if (d.append) {
-      // Only what arrived while this page was away. Drop answers that were
-      // still streaming (the replay rebuilds them), and prompts that were
-      // already shown and are now in the history.
-      while (S.messages.length && S.messages[S.messages.length - 1].live) S.messages.pop();
-      for (const m of fromPiMessages(d.messages || [])) {
-        if (m.role === "user" && shownPrompts.has(m.text)) continue;
-        m.live = false;
-        push(m);
-      }
-      S.history.count = d.count || S.history.count;
-    } else {
-      S.messages = fromPiMessages(d.messages || []);
-      for (const m of S.messages) m.live = false;
-      S.history.count = d.count || S.messages.length;
-      if (d.omitted) S.messages.unshift({ role: "note", text: `${d.omitted} earlier messages not shown` });
-      contextFromMessages(d.messages || []);
-      if (d.error) S.messages.push({ role: "note", tone: "err", text: d.error });
-      else if (d.dead) S.messages.push({ role: "note", tone: "err", text: "pi is not running — restart pib" });
-      if (S.streaming) {
-        const last = S.messages[S.messages.length - 1];
-        if (last && last.role === "assistant" && !last.stopReason) {
-          last.live = true;
-          // The tool the turn is in the middle of is not "done" just because the
-          // page was loaded after it started: say it is still out.
-          for (const b of last.blocks || []) if (b.kind === "tool" && b.noResult) b.running = true;
-        }
-      }
-      renderAll();
-    }
+    S.messages = fromPiMessages(d.messages || []);
+    for (const m of S.messages) m.live = false;
+    if (d.omitted) S.messages.unshift({ role: "note", text: `${d.omitted} earlier messages not shown` });
+    if (d.error) S.messages.push({ role: "note", tone: "err", text: d.error });
+    else if (d.dead) S.messages.push({ role: "note", tone: "err", text: "pi is not running — restart pib" });
+    renderAll();
     if (d.queue) reconcileQueued([...(d.queue.steering || []), ...(d.queue.followUp || [])]);
     updateStatus();
-    if (!d.append && !R.open && !C.open && !P.open) input.focus({ preventScroll: true });
+    if (!R.open && !C.open && !P.open) input.focus({ preventScroll: true });
   }
 
   function onMessageStart(message) {
@@ -2049,12 +1931,10 @@
       const b = message.toolCallId ? findTool(message.toolCallId) : null;
       if (b) {
         b.running = false;
-        b.noResult = false;
         b.output = textOf(message.content);
         const imgs = imagesOf(message.content);
         if (imgs.length) b.images = imgs;
         if (message.details) b.details = message.details;
-        if (message.durationMs != null) b.durationMs = message.durationMs;
         b.isError = Boolean(message.isError);
         const owner = ownerOf(b);
         if (owner) schedule(owner);
@@ -2110,7 +1990,6 @@
       msg.blocks[idx] = b;
     }
 
-    if (kind === "thinking" && e.type === "thinking_start") b.t0 = performance.now();
     if (kind === "text") {
       if (e.type === "text_delta") {
         b.text = (b.text || "") + (e.delta || "");
@@ -2121,8 +2000,6 @@
       if (e.type === "thinking_delta") b.text = (b.text || "") + (e.delta || "");
       else if (e.type === "thinking_end") {
         if (typeof e.content === "string") b.text = e.content;
-        if (b.t0 != null) b.durationMs = performance.now() - b.t0;
-        b.t0 = null;
       }
     } else if (e.type === "toolcall_end" && e.toolCall) {
       b.id = e.toolCall.id || b.id;
@@ -2137,20 +2014,14 @@
     if (!message || message.role !== "assistant") return;
     const msg = currentLive() || [...S.messages].reverse().find((m) => m.role === "assistant");
     if (!msg) return;
-    const kept = (msg.blocks || []).map((b) => ({
-      open: b.open === true,
-      durationMs: b.durationMs != null ? b.durationMs : b.t0 != null ? performance.now() - b.t0 : null,
-    }));
+    const kept = (msg.blocks || []).map((b) => ({ open: b.open === true }));
     msg.blocks = blocksFrom(message.content || [], collectResults());
     msg.blocks.forEach((b, i) => {
       if (kept[i]?.open) b.open = true;
-      if (kept[i]?.durationMs != null && b.durationMs == null) b.durationMs = kept[i].durationMs;
     });
     msg.live = false;
     msg.error = message.errorMessage || "";
     msg.stopReason = message.stopReason || "";
-    const u = message.usage;
-    if (u) S.contextTokens = usageTokens(u) || S.contextTokens;
     schedule(msg);
     updateStatus();
   }
@@ -2174,9 +2045,7 @@
       const imgs = imagesOf(rec.result && rec.result.content);
       if (imgs.length) b.images = imgs;
       b.isError = Boolean(rec.isError);
-      b.noResult = false;
       b.details = rec.result ? rec.result.details : undefined;
-      b.durationMs = rec.durationMs;
     }
     const owner = ownerOf(b);
     if (owner) schedule(owner);
@@ -2186,7 +2055,7 @@
     if (rec.errorMessage) push({ role: "note", tone: "err", text: `compaction failed: ${rec.errorMessage}` });
     else if (rec.aborted) push({ role: "note", text: "compaction aborted" });
     else {
-      if (rec.result?.estimatedTokensAfter) S.contextTokens = rec.result.estimatedTokensAfter;
+      S.contextUsage = null;
       push({ role: "note", text: "context compacted" });
     }
     updateStatus();
@@ -2196,6 +2065,9 @@
     switch (rec.type) {
       case "hello":
         return onHello(rec);
+      case "context":
+        S.contextUsage = rec.contextUsage || null;
+        return updateStatus();
       case "replay":
         // Events missed while the page was reloading mid-run: rebuild the
         // streaming assistant message or the running tool.
@@ -2265,10 +2137,7 @@
           if (m.role !== "assistant") continue;
           m.live = false;
           for (const b of m.blocks || []) {
-            if (b.kind === "tool" && b.running) {
-              b.running = false;
-              b.noResult = true;
-            }
+            if (b.kind === "tool" && b.running) b.running = false;
           }
           schedule(m);
         }
@@ -2506,9 +2375,6 @@
 
   // One connection; the browser owns the retry: the server says `retry: 1000`
   // and EventSource reconnects on its own.
-  // Reconnecting means asking for what happened since this page's last hello,
-  // and a browser-reused EventSource keeps its original URL. Owning the retry
-  // is the price of sending only the new messages.
   let source = null;
   let retry = 1000;
   let retryTimer = 0;
@@ -2521,7 +2387,7 @@
       old.close();
     }
     const es = new EventSource(
-      apiUrl(`/api/events?since=${S.history.count}&session=${encodeURIComponent(S.sessionId || "")}`),
+      apiUrl("/api/events"),
     );
     source = es;
     es.onmessage = (event) => {

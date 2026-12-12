@@ -286,10 +286,10 @@ try {
 // session talks to the same child. The pool is disposable: the session file is
 // the truth, so a URL brings the runtime back after an idle close or a restart.
 
-const HISTORY_BUDGET = 1500 * 1000;
+const RECENT_TURNS = 3;
 // A phone that fell asleep with the socket half open stops reading while TCP
-// keeps accepting writes. The hello is capped well below this, so only a
-// stream that stopped draining can trip it.
+// keeps accepting writes. A single turn can still be large, so the hello is
+// bounded by this only as a last-resort stalled-stream check.
 const MAX_BACKLOG = 12 * 1024 * 1024;
 
 const runtimes = new Map();
@@ -351,11 +351,13 @@ function makeRuntime({ id = null, file = null, cwd = CWD } = {}) {
     clients: new Set(),
     eventSeq: 0,
     streaming: false,
+    compacting: false,
     dead: false,
     lastQueue: { steering: [], followUp: [] },
     replay: [],
     stdoutBuf: "",
     lastUsed: Date.now(),
+    contextTimer: null,
     disposed: false,
   };
   startRuntime(rt);
@@ -388,6 +390,7 @@ function startRuntime(rt) {
   pi.on("error", (err) => {
     rt.dead = true;
     rt.streaming = false;
+    rt.compacting = false;
     const reason = String(err.message || err);
     for (const [, p] of rt.pending) p.reject(new Error(reason));
     rt.pending = new Map();
@@ -422,6 +425,7 @@ function startRuntime(rt) {
   pi.on("exit", (code) => {
     rt.dead = true;
     rt.streaming = false;
+    rt.compacting = false;
     for (const [, p] of rt.pending) p.reject(new Error("pi process exited"));
     rt.pending = new Map();
     for (const c of rt.clients) c.send({ type: "dead", code });
@@ -457,6 +461,24 @@ function rpc(rt, command, timeoutMs = 30000) {
   });
 }
 
+async function refreshContext(rt) {
+  if (!rt.clients.size || rt.dead) return;
+  try {
+    const stats = await rpc(rt, { type: "get_session_stats" }, 20000);
+    if (!stats.success || rt.dead) return;
+    broadcast(rt, { type: "context", contextUsage: stats.data?.contextUsage || null });
+  } catch {}
+}
+
+function queueContext(rt) {
+  if (!rt.clients.size || rt.dead || rt.contextTimer) return;
+  rt.contextTimer = setTimeout(() => {
+    rt.contextTimer = null;
+    refreshContext(rt);
+  }, 200);
+  rt.contextTimer.unref?.();
+}
+
 function onRecord(rt, rec) {
   if (rec.type === "response" && rec.id && rt.pending.has(rec.id)) {
     // Everything before this answer is what the answer reflects; records that
@@ -488,6 +510,8 @@ function onRecord(rt, rec) {
     return;
   }
   if (rec.type === "agent_start") rt.streaming = true;
+  if (rec.type === "compaction_start") rt.compacting = true;
+  if (rec.type === "compaction_end") rt.compacting = false;
   if (rec.type === "agent_settled") {
     rt.streaming = false;
     // The idle clock starts when the run ends, not when its last viewer left.
@@ -497,6 +521,7 @@ function onRecord(rt, rec) {
   rec.seq = ++rt.eventSeq;
   trackReplay(rt, rec);
   broadcast(rt, rec);
+  if (rec.type === "turn_end" || rec.type === "agent_settled") queueContext(rt);
 }
 
 // Events after the last persisted message, replayed to a page that reconnects
@@ -664,8 +689,9 @@ async function getRuntime(id) {
 function exitOf(rt) {
   if (!rt.pi || rt.pi.exitCode !== null || rt.pi.signalCode !== null) return Promise.resolve();
   return new Promise((resolve) => {
-    rt.pi.once("exit", resolve);
-    setTimeout(resolve, 3000).unref();
+    const done = () => resolve();
+    rt.pi.once("exit", done);
+    rt.pi.once("close", done);
   });
 }
 
@@ -683,15 +709,13 @@ function disposeRuntime(rt) {
     } catch {}
   }
   rt.clients.clear();
+  if (rt.contextTimer) {
+    clearTimeout(rt.contextTimer);
+    rt.contextTimer = null;
+  }
   try {
     rt.pi.stdin.end();
   } catch {}
-  const force = setTimeout(() => {
-    try {
-      rt.pi.kill("SIGKILL");
-    } catch {}
-  }, 2500);
-  force.unref();
 }
 
 // ---------------------------------------------------------------- sessions on disk
@@ -870,7 +894,11 @@ async function handleCommand(rt, req, res) {
       if (!levels.includes(rest)) throw new Error(`unknown level: ${rest} (${levels.join(", ")})`);
       const r = await rpc(rt, { type: "set_thinking_level", level: rest });
       if (!r.success) throw new Error(r.error || "failed");
-      return json(res, 200, { ok: true, note: `thinking: ${rest}`, state: await stateForClient(rt) });
+      return json(res, 200, {
+        ok: true,
+        note: `thinking: ${rest}`,
+        state: { model: st.success ? st.data?.model || null : null, thinkingLevel: rest },
+      });
     }
 
     if (name === "model") {
@@ -898,7 +926,12 @@ async function handleCommand(rt, req, res) {
       }
       const r = await rpc(rt, { type: "set_model", provider, modelId });
       if (!r.success) throw new Error(r.error || "failed");
-      return json(res, 200, { ok: true, note: `model: ${provider}/${modelId}`, state: await stateForClient(rt) });
+      refreshContext(rt);
+      return json(res, 200, {
+        ok: true,
+        note: `model: ${provider}/${modelId}`,
+        state: { model: r.data || st.data?.model || null, thinkingLevel: st.success ? st.data?.thinkingLevel || null : null },
+      });
     }
 
   } catch (e) {
@@ -957,7 +990,32 @@ async function handleStop(rt, req, res) {
 
 // ---------------------------------------------------------------- hello and viewer
 
-async function bootstrap(rt, client, known = {}) {
+// Keep the most recent user turns. A turn starts at a user message and runs
+// until the next user message; a compaction/branch summary immediately before
+// the window is kept as a prefix so the transcript still says why it starts
+// where it does.
+function recentTurns(messages) {
+  const starts = [];
+  for (let i = 0; i < messages.length; i++) {
+    if (messages[i]?.role === "user") starts.push(i);
+  }
+  if (starts.length <= RECENT_TURNS) return messages.slice();
+  const start = starts[starts.length - RECENT_TURNS];
+  const kept = messages.slice(start);
+  // Keep the nearest summary as a prefix, but do not drag in the turns that
+  // sit between that summary and the three turns being shown.
+  for (let i = start - 1; i >= 0; i--) {
+    const role = messages[i]?.role;
+    if (role === "compactionSummary" || role === "branchSummary") {
+      kept.unshift(messages[i]);
+      break;
+    }
+  }
+  while (kept.length && kept[0]?.role === "toolResult") kept.shift();
+  return kept;
+}
+
+async function bootstrap(rt, client) {
   let events = [];
   let epoch = rt.eventSeq;
   try {
@@ -972,45 +1030,21 @@ async function bootstrap(rt, client, known = {}) {
       } catch {}
     }
     rt.cwd = sessionDir;
-    const messages = await rpc(rt, { type: "get_messages" });
+    const [stats, messages] = await Promise.all([
+      rpc(rt, { type: "get_session_stats" }).catch(() => null),
+      rpc(rt, { type: "get_messages" }),
+    ]);
+    const contextUsage = stats?.success ? stats.data?.contextUsage || null : null;
     // Everything pi has said up to here is in the hello. Records after this
     // point are not, and are flushed from the queue below; nothing may await
     // between here and the hello.
     epoch = messages.atSeq ?? rt.eventSeq;
     if (client.closed) return;
     const all = (messages.success && messages.data?.messages) || [];
-    // A session that has run all day is megabytes of history, and every page
-    // load pays for all of it. Keep the newest part that fits and say how much
-    // was left behind; the terminal still has everything.
-    const kept = [];
-    let bytes = 0;
-    for (let i = all.length - 1; i >= 0; i--) {
-      const size = JSON.stringify(all[i]).length + 2;
-      if (kept.length && bytes + size > HISTORY_BUDGET) break;
-      kept.push(all[i]);
-      bytes += size;
-    }
-    kept.reverse();
-    // A reconnect usually needs the last few messages, not the whole session.
-    // Only a page that says how much it already has gets the delta.
-    let append = false;
-    let out = kept;
-    let omitted = all.length - kept.length;
-    if (
-      Number.isInteger(known.since) &&
-      known.since >= 0 &&
-      known.since <= all.length &&
-      known.session &&
-      known.session === (s.sessionId || rt.id)
-    ) {
-      const delta = all.slice(known.since);
-      const size = delta.reduce((n, m) => n + JSON.stringify(m).length + 2, 0);
-      if (delta.length <= 400 && size <= HISTORY_BUDGET) {
-        append = true;
-        out = delta;
-        omitted = 0;
-      }
-    }
+    // The page shows the most recent turns; the session file and the agent's
+    // own context still have the rest.
+    const kept = recentTurns(all);
+    const omitted = all.length - kept.length;
     client.send({
       type: "hello",
       cwd: sessionDir,
@@ -1019,15 +1053,14 @@ async function bootstrap(rt, client, known = {}) {
       theme,
       dead: rt.dead,
       queue: rt.lastQueue,
-      append,
-      count: all.length,
+      contextUsage,
       state: {
         model: s.model || null,
         thinkingLevel: s.thinkingLevel || null,
         isStreaming: rt.streaming,
         sessionId: s.sessionId || rt.id,
       },
-      messages: out,
+      messages: kept,
       omitted,
     });
     events = rt.replay.slice();
@@ -1041,6 +1074,7 @@ async function bootstrap(rt, client, known = {}) {
       theme,
       dead: rt.dead,
       error: String(e.message || e),
+      contextUsage: null,
       state: {},
       messages: [],
     });
@@ -1075,10 +1109,7 @@ async function bootstrap(rt, client, known = {}) {
   }
 }
 
-function attach(rt, req, res, url) {
-  const sinceRaw = url.searchParams.get("since");
-  const since = sinceRaw == null ? null : Number(sinceRaw);
-  const session = String(url.searchParams.get("session") || "");
+function attach(rt, req, res) {
   res.writeHead(200, {
     "content-type": "text/event-stream",
     "cache-control": "no-cache, no-transform",
@@ -1116,7 +1147,7 @@ function attach(rt, req, res, url) {
       res.end();
     } catch {}
   });
-  bootstrap(rt, client, { since, session }).catch(() => {});
+  bootstrap(rt, client).catch(() => {});
 }
 
 // An empty session has no file to reattach to. Say so once, and let the page
@@ -1150,7 +1181,7 @@ function missingSession(res) {
 
 async function handleSessionRoute(rt, req, res, url, sub) {
   if (req.method === "GET" && sub === "/events") {
-    attach(rt, req, res, url);
+    attach(rt, req, res);
     return;
   }
 
@@ -1161,7 +1192,10 @@ async function handleSessionRoute(rt, req, res, url, sub) {
   if (req.method === "GET" && sub === "/models") {
     rt.lastUsed = Date.now();
     try {
-      const [available, state] = [await rpc(rt, { type: "get_available_models" }), await rpc(rt, { type: "get_state" })];
+      const [available, state] = await Promise.all([
+        rpc(rt, { type: "get_available_models" }),
+        rpc(rt, { type: "get_state" }),
+      ]);
       const models = (available.success && available.data?.models) || [];
       const current = state.success && state.data?.model ? `${state.data.model.provider}/${state.data.model.id}` : null;
       return json(res, 200, {
@@ -1182,10 +1216,10 @@ async function handleSessionRoute(rt, req, res, url, sub) {
   if (req.method === "GET" && sub === "/thinking") {
     rt.lastUsed = Date.now();
     try {
-      const [available, state] = [
-        await rpc(rt, { type: "get_available_thinking_levels" }),
-        await rpc(rt, { type: "get_state" }),
-      ];
+      const [available, state] = await Promise.all([
+        rpc(rt, { type: "get_available_thinking_levels" }),
+        rpc(rt, { type: "get_state" }),
+      ]);
       return json(res, 200, {
         ok: true,
         current: (state.success && state.data?.thinkingLevel) || null,
@@ -1555,12 +1589,6 @@ async function route(req, res) {
     return handleSessionRoute(rt, req, res, url, sub);
   }
 
-  if (req.method === "POST" && pathname === "/api/quit") {
-    json(res, 200, { ok: true });
-    setTimeout(() => shutdown(0), 150);
-    return;
-  }
-
   if (req.method === "GET" && pathname === "/api/media") {
     if (await serveMedia(res, url)) return;
     res.writeHead(404, { "content-type": "text/plain", "cache-control": "no-store" });
@@ -1614,7 +1642,7 @@ setInterval(() => {
   if (!IDLE_SECONDS) return;
   const now = Date.now();
   for (const [id, rt] of runtimes) {
-    if (rt.disposed || rt.streaming || rt.clients.size) continue;
+    if (rt.disposed || rt.streaming || rt.compacting || rt.clients.size) continue;
     if (now - rt.lastUsed < IDLE_SECONDS * 1000) continue;
     runtimes.delete(id);
     console.log(`pib: closing idle session ${id}`);
@@ -1628,18 +1656,19 @@ let shuttingDown = false;
 async function shutdown(code = 0) {
   if (shuttingDown) return;
   shuttingDown = true;
-  const rts = [...runtimes.values()];
-  for (const rt of rts) disposeRuntime(rt);
   server.close();
-  const waits = [...children].map(
-    (pi) =>
-      new Promise((resolve) => {
-        if (pi.exitCode !== null || pi.signalCode !== null) return resolve();
-        pi.once("exit", resolve);
-        setTimeout(resolve, 3000).unref();
-      }),
+  for (const rt of runtimes.values()) disposeRuntime(rt);
+  await Promise.all(
+    [...children].map(
+      (pi) =>
+        new Promise((resolve) => {
+          if (pi.exitCode !== null || pi.signalCode !== null) return resolve();
+          const done = () => resolve();
+          pi.once("exit", done);
+          pi.once("close", done);
+        }),
+    ),
   );
-  await Promise.race([Promise.all(waits), sleep(3200)]);
   process.exit(code);
 }
 
@@ -1654,14 +1683,6 @@ process.on("unhandledRejection", (err) => {
 process.on("uncaughtException", (err) => {
   console.error("pib: uncaught exception", err);
 });
-process.on("exit", () => {
-  for (const pi of children) {
-    try {
-      pi.kill("SIGKILL");
-    } catch {}
-  }
-});
-
 server.on("clientError", (_err, socket) => socket.destroy());
 
 server.on("error", (err) => {

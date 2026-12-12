@@ -21,8 +21,9 @@ dependencies; `npm install && npm run vendor` rebuilds them.
 ## Run
 
 ```bash
-pib        # a new session in this folder
-pib stop   # stop the server and every session
+pib         # a new session in this folder
+pib stop    # stop the server and every session; waits for pi to finish
+pib reload  # stop the same way, then start again
 ```
 
 One server, many sessions: a page is a pi session. `pib` in another folder opens another, and
@@ -44,13 +45,13 @@ scope in `/resume`.
 
 ## Commands
 
-`/new` `/resume` `/compact` `/thinking` `/model` `/add` `/quit`
+`/new` `/resume` `/compact` `/thinking` `/model` `/add`
 
 `/new` switches this page to a fresh session; `/resume` lists this folder's sessions (`/resume all`
 every session, `Ctrl+D` twice deletes). `/thinking` and `/model` open pickers; `/model` has a search
-field. `/quit` asks first, then stops the server and leaves every session file. Closing a page only
-leaves its session behind, ready for `/resume`. pi skills are not listed in `/` but still run when
-typed (`/skill:name`).
+field. Stopping is terminal-only: `pib stop` waits for pi to finish a run or compaction and prints
+the time. Closing a page only leaves its session behind, ready for `/resume`. pi skills are not
+listed in `/` but still run when typed (`/skill:name`).
 
 ## Appearance
 
@@ -89,8 +90,9 @@ Keep it on `serve` and never `funnel`.
 ## Notes
 
 - One `pi --mode rpc` per open session; reloading or joining mid-run replays the in-flight answer
-  and continues live. An idle session with no viewer is closed after thirty seconds
-  (`PIB_SESSION_IDLE`); its file and URL remain.
+  and continues live. The page shows the last three user turns; earlier turns stay in the session
+  file and the agent's context, so ask the agent if you need them. An idle session with no viewer is
+  closed after thirty seconds (`PIB_SESSION_IDLE`); its file and URL remain.
 - A local image in a reply (`![alt](/absolute/path.png)`) loads through `/api/media`, which serves
   image files under your home directory and `/tmp` only. Images can be pasted, dropped, or picked
   with `/add`; tap one to open it at its own size.

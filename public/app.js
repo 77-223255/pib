@@ -2617,6 +2617,21 @@
     };
   }
 
+  // A page that navigates away can keep its EventSource alive in the
+  // back/forward cache: the server would count a viewer nobody can see, and the
+  // old session would never be reaped. Close it on pagehide, and reconnect if
+  // the page comes back.
+  addEventListener("pagehide", () => {
+    try {
+      source?.close();
+    } catch {}
+    source = null;
+    clearTimeout(retryTimer);
+  });
+  addEventListener("pageshow", (event) => {
+    if (event.persisted) connect();
+  });
+
   async function boot() {
     if (!SID) {
       try {

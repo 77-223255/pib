@@ -42,7 +42,7 @@ scope in `/resume`.
 
 ## Commands
 
-`/new` `/resume` `/compact` `/thinking` `/model` `/copy` `/add` `/quit`
+`/new` `/resume` `/compact` `/thinking` `/model` `/add` `/quit`
 
 `/new` switches this page to a fresh session; `/resume` lists this folder's sessions (`/resume all`
 every session, `Ctrl+D` twice deletes). `/thinking` and `/model` open pickers; `/model` has a search

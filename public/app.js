@@ -68,7 +68,7 @@
     return url.startsWith("/api/") ? API + url.slice(4) : url;
   }
 
-  const PIB_COMMANDS = ["/new", "/resume", "/compact", "/thinking", "/model", "/copy", "/add", "/quit"].map(
+  const PIB_COMMANDS = ["/new", "/resume", "/compact", "/thinking", "/model", "/add", "/quit"].map(
     (name) => ({ name }),
   );
 
@@ -1448,12 +1448,6 @@
       await newSession();
       return;
     }
-    if (plain && command === "/copy") {
-      input.value = "";
-      grow();
-      await copyLast();
-      return;
-    }
     if (plain && command === "/quit") {
       await quitServer();
       return;
@@ -1689,26 +1683,6 @@
       if (data.note) push({ role: "note", text: data.note });
     } catch (err) {
       push({ role: "note", tone: "err", text: `${text.split(/\s+/)[0]}: ${err.message || err}` });
-    }
-  }
-
-  async function copyLast() {
-    const last = [...S.messages].reverse().find((m) => m.role === "assistant");
-    const text = last
-      ? (last.blocks || [])
-          .filter((b) => b.kind === "text")
-          .map((b) => b.text)
-          .join("\n\n")
-      : "";
-    if (!text.trim()) {
-      push({ role: "note", text: "nothing to copy" });
-      return;
-    }
-    try {
-      await navigator.clipboard.writeText(text);
-      push({ role: "note", text: `copied ${text.length} chars` });
-    } catch (err) {
-      push({ role: "note", tone: "err", text: `copy failed: ${err.message || err}` });
     }
   }
 

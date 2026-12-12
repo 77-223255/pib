@@ -6,6 +6,8 @@ Markdown, LaTeX, tools, images. No sidebar, no settings, no extra panels.
 
 ![pib](docs/hero.png)
 
+![Omarchy themes: Gruvbox, Catppuccin Latte, Nord](docs/themes.png)
+
 ## Run
 
 Node 22.19+ and an authenticated pi:

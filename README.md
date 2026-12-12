@@ -88,7 +88,7 @@ Keep it on `serve` and never `funnel`.
 ## Notes
 
 - One `pi --mode rpc` per open session; reloading or joining mid-run replays the in-flight answer
-  and continues live. An idle session with no viewer is closed after ten minutes
+  and continues live. An idle session with no viewer is closed after thirty seconds
   (`PIB_SESSION_IDLE`); its file and URL remain.
 - A local image in a reply (`![alt](/absolute/path.png)`) loads through `/api/media`, which serves
   image files under your home directory and `/tmp` only. Images can be pasted, dropped, or picked

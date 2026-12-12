@@ -1651,7 +1651,7 @@ const IDLE_SECONDS = (() => {
   const raw = String(process.env.PIB_SESSION_IDLE || "").trim().toLowerCase();
   if (raw === "off" || raw === "0") return 0;
   const n = Number(raw);
-  return Number.isFinite(n) && n > 0 ? n : 600;
+  return Number.isFinite(n) && n > 0 ? n : 30;
 })();
 
 setInterval(() => {
@@ -1664,7 +1664,7 @@ setInterval(() => {
     console.log(`pib: closing idle session ${id}`);
     disposeRuntime(rt);
   }
-}, 30000).unref();
+}, 5000).unref();
 
 let actualPort = PORT;
 let shuttingDown = false;

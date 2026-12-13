@@ -1592,10 +1592,6 @@
   }
 
   async function newSession() {
-    if (S.streaming) {
-      push({ role: "note", tone: "err", text: "a run is in progress — stop it first" });
-      return;
-    }
     // Mint in this session's folder, not the folder the server was started
     // from: a page in ~/a must keep sending /new sessions to ~/a.
     try {
@@ -1882,11 +1878,6 @@
     }
     if (item.current) {
       closeResume();
-      return;
-    }
-    if (S.streaming) {
-      R.error = "a run is in progress — stop it first";
-      renderResume();
       return;
     }
     // Switching is navigation: this window moves to that session's URL, and

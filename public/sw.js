@@ -1,9 +1,9 @@
 // pib streams its events over SSE and revalidates every asset with an ETag, so
 // the shell is the only thing that makes a dead tunnel paint. Navigation
-// responses are not cached: one page per session URL would accumulate. Static
-// responses are cached as they are fetched, so fonts and vendor files work
-// offline too.
-const CACHE = "pib-shell-2";
+// responses are not cached: one page per session URL would accumulate. Only
+// the shell is cached: versioned assets are already immutable in the browser's
+// HTTP cache, so caching them here would grow the store on every deploy.
+const CACHE = "pib-shell-3";
 const SHELL = [
   "/",
   "/style.css",
@@ -15,6 +15,7 @@ const SHELL = [
   "/vendor/katex.min.js",
   "/vendor/katex.min.css",
 ];
+const SHELL_PATHS = new Set(SHELL);
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -47,9 +48,11 @@ self.addEventListener("fetch", (event) => {
     (async () => {
       try {
         const res = await fetch(req);
-        if (res.ok && req.mode !== "navigate") {
+        // Versioned assets (?v=hash) are immutable in the HTTP cache already;
+        // caching them here would add a new key on every deploy, forever.
+        if (res.ok && req.mode !== "navigate" && !url.search && SHELL_PATHS.has(url.pathname)) {
           const cache = await caches.open(CACHE);
-          cache.put(req, res.clone());
+          await cache.put(req, res.clone());
         }
         return res;
       } catch {

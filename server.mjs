@@ -1,6 +1,5 @@
 // pib server: one pi RPC child per open session, addressed by the page URL.
 import { execFileSync, spawn } from "node:child_process";
-import { gzipSync } from "node:zlib";
 import { createHash, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { readFileSync, statSync, truncateSync, watch } from "node:fs";
@@ -294,8 +293,8 @@ const MAX_BACKLOG = 12 * 1024 * 1024;
 
 const runtimes = new Map();
 const opening = new Map();
-const exiting = new Map();
-const children = new Set();
+// Every runtime owns one `exited` promise. It is the only "finished" signal:
+// reopen, delete, idle close and shutdown all wait on that same promise.
 // pi's assertValidSessionId: ids are mostly uuidv7, but --session-id and the
 // SDK accept custom ones, and the UI must be able to open what /resume lists.
 const SESSION_ID = /^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/;
@@ -314,9 +313,18 @@ function broadcast(rt, payload) {
   // Records from onRecord already carry a seq; locally generated payloads get
   // theirs here, so every broadcast can be ordered against the replay journal.
   if (payload.seq == null) payload.seq = ++rt.eventSeq;
+  let size;
   for (const c of rt.clients) {
-    if (c.booting) c.queue.push(payload);
-    else c.send(payload);
+    if (!c.booting) {
+      c.send(payload);
+      continue;
+    }
+    // The hello waits on several RPCs. Events during that window are queued
+    // instead of written, so the socket backpressure check cannot see them.
+    size ??= JSON.stringify(payload).length;
+    c.queue.push(payload);
+    c.queueBytes += size;
+    if (c.queueBytes > MAX_BACKLOG) dropClient(rt, c, "boot backlog");
   }
 }
 
@@ -359,6 +367,9 @@ function makeRuntime({ id = null, file = null, cwd = CWD } = {}) {
     lastUsed: Date.now(),
     contextTimer: null,
     disposed: false,
+    closing: false,
+    finished: false,
+    exited: null,
   };
   startRuntime(rt);
   return rt;
@@ -378,8 +389,19 @@ function startRuntime(rt) {
 
   const pi = spawn(PI, args, { cwd: rt.cwd, env: process.env, stdio: ["pipe", "pipe", "pipe"] });
   rt.pi = pi;
-  children.add(pi);
-  pi.on("close", () => children.delete(pi));
+  // `close` (not `exit`) is the finish line: stdout is drained by then, so a
+  // second writer cannot land on the same file and a new runtime cannot
+  // collide with the old one's event sequence.
+  let settle;
+  rt.exited = new Promise((resolve) => {
+    settle = resolve;
+  });
+  pi.on("error", (err) => {
+    // Only a failed spawn has no close; write errors have their own listeners.
+    if (!pi.pid) settle({ error: String(err.message || err), code: null });
+  });
+  pi.on("close", (code, signal) => settle({ code, signal }));
+  rt.exited.then((result) => finishRuntime(rt, result));
 
   // A dead pi turns later writes into async EPIPE errors; without these
   // listeners node would treat them as uncaught exceptions.
@@ -394,10 +416,8 @@ function startRuntime(rt) {
     const reason = String(err.message || err);
     for (const [, p] of rt.pending) p.reject(new Error(reason));
     rt.pending = new Map();
-    for (const c of rt.clients) c.send({ type: "dead", code: null, error: reason });
-    // Node emits error + close (not exit) when spawn itself fails; either way
-    // the id must leave the pool so a reload can attach a fresh child.
-    dropRuntime(rt);
+    // The single `dead` notification and pool removal happen in finishRuntime,
+    // once the process is really gone.
   });
 
   // Strict JSONL framing on LF only (see pi docs: readline splits on U+2028).
@@ -422,15 +442,76 @@ function startRuntime(rt) {
   pi.stderr.setEncoding("utf8");
   pi.stderr.on("data", (d) => process.stderr.write(d));
 
-  pi.on("exit", (code) => {
+  pi.on("exit", () => {
     rt.dead = true;
     rt.streaming = false;
     rt.compacting = false;
     for (const [, p] of rt.pending) p.reject(new Error("pi process exited"));
     rt.pending = new Map();
-    for (const c of rt.clients) c.send({ type: "dead", code });
-    dropRuntime(rt);
   });
+}
+
+// The only place that declares a runtime finished. Clients get `dead` before
+// their streams are closed, pending RPCs settle once, and the id leaves the
+// pool only here.
+function finishRuntime(rt, result) {
+  if (rt.finished) return;
+  rt.finished = true;
+  rt.dead = true;
+  rt.streaming = false;
+  rt.compacting = false;
+  for (const [, p] of rt.pending) p.reject(new Error(result.error || "pi process exited"));
+  rt.pending = new Map();
+  if (rt.contextTimer) {
+    clearTimeout(rt.contextTimer);
+    rt.contextTimer = null;
+  }
+  for (const c of rt.clients) {
+    c.send({ type: "dead", code: result.code ?? null, error: result.error });
+    c.closed = true;
+    try {
+      c.res.end();
+    } catch {}
+  }
+  rt.clients.clear();
+  dropRuntime(rt);
+}
+
+// Graceful close with escalation: stdin EOF, SIGTERM, SIGKILL. `hold` keeps
+// the timers referenced during shutdown so the process cannot exit before the
+// escalation finishes; idle sessions leave them unref'd.
+function closeRuntime(rt, hold = false) {
+  if (rt.closing) {
+    // Shutdown may arrive after an idle close: re-reference the timers so
+    // Node stays alive long enough to finish the escalation.
+    if (hold) for (const t of rt._exitTimers || []) t.ref?.();
+    return rt.exited;
+  }
+  rt.closing = true;
+  try {
+    rt.pi.stdin.end();
+  } catch {}
+  const term = setTimeout(() => {
+    try {
+      rt.pi.kill("SIGTERM");
+    } catch {}
+  }, 5000);
+  const kill = setTimeout(() => {
+    try {
+      rt.pi.kill("SIGKILL");
+    } catch {}
+  }, 12000);
+  rt._exitTimers = [term, kill];
+  if (!hold) {
+    term.unref?.();
+    kill.unref?.();
+  }
+  rt.exited.then(() => {
+    clearTimeout(term);
+    clearTimeout(kill);
+    rt._exitTimers = [];
+  });
+  return rt.exited;
 }
 
 function rpc(rt, command, timeoutMs = 30000) {
@@ -657,12 +738,17 @@ async function mintRuntime(cwd) {
 }
 
 async function getRuntime(id) {
-  // A reaped runtime keeps its child alive for a moment; wait for it to go
-  // before starting a second writer on the same session file.
-  if (exiting.has(id)) await exiting.get(id);
-  if (runtimes.has(id)) return runtimes.get(id);
   if (opening.has(id)) return opening.get(id);
+  // The whole wait-and-reopen must be shared by concurrent callers. If the
+  // await happened before `opening` was registered, two requests arriving in
+  // the exit window would each start a writer on the same session file.
   const pendingOpen = (async () => {
+    const existing = runtimes.get(id);
+    if (existing) {
+      if (!existing.disposed) return existing;
+      await existing.exited;
+      dropRuntime(existing);
+    }
     const file = await findSessionFile(id);
     // An empty session leaves nothing on disk. If the server that minted it is
     // gone, there is nothing to reattach to; the page starts a new session.
@@ -686,36 +772,15 @@ async function getRuntime(id) {
   }
 }
 
-function exitOf(rt) {
-  if (!rt.pi || rt.pi.exitCode !== null || rt.pi.signalCode !== null) return Promise.resolve();
-  return new Promise((resolve) => {
-    const done = () => resolve();
-    rt.pi.once("exit", done);
-    rt.pi.once("close", done);
-  });
-}
-
-function disposeRuntime(rt) {
-  if (rt.disposed) return;
+function disposeRuntime(rt, { hold = false } = {}) {
+  if (rt.disposed) return rt.exited;
   rt.disposed = true;
   rt.dead = true;
-  if (rt.id && !exiting.has(rt.id)) {
-    exiting.set(rt.id, exitOf(rt).finally(() => exiting.delete(rt.id)));
-  }
-  for (const c of rt.clients) {
-    c.closed = true;
-    try {
-      c.res.end();
-    } catch {}
-  }
-  rt.clients.clear();
   if (rt.contextTimer) {
     clearTimeout(rt.contextTimer);
     rt.contextTimer = null;
   }
-  try {
-    rt.pi.stdin.end();
-  } catch {}
+  return closeRuntime(rt, hold);
 }
 
 // ---------------------------------------------------------------- sessions on disk
@@ -832,9 +897,12 @@ async function handleDeleteSession(req, res) {
   try {
     const head = await readSessionHead(file);
     if (!head) return json(res, 400, { ok: false, error: "not a session file" });
-    for (const rt of runtimes.values()) {
+    for (const rt of [...runtimes.values()]) {
       if ((rt.file && path.resolve(rt.file) === path.resolve(file)) || rt.id === head.header.id) {
-        return json(res, 409, { ok: false, error: "cannot delete an open session" });
+        if (!rt.disposed) return json(res, 409, { ok: false, error: "cannot delete an open session" });
+        // A disposed runtime may still be writing its last entries. Delete only
+        // after pi is really gone, so the file cannot come back to life.
+        await rt.exited;
       }
     }
     if (opening.has(head.header.id)) {
@@ -1086,6 +1154,7 @@ async function bootstrap(rt, client) {
       covered.set(`tool:${e.toolCallId}`, Math.max(covered.get(`tool:${e.toolCallId}`) || 0, e.seq));
     }
   }
+  client.queueBytes = 0;
   for (const payload of client.queue.splice(0)) {
     if (payload.seq <= epoch || replayed.has(payload.seq)) continue;
     const a = payload.assistantMessageEvent;
@@ -1101,6 +1170,7 @@ async function bootstrap(rt, client) {
 }
 
 function attach(rt, req, res) {
+  if (rt.dead || rt.disposed) return missingSession(res);
   res.writeHead(200, {
     "content-type": "text/event-stream",
     "cache-control": "no-cache, no-transform",
@@ -1116,6 +1186,7 @@ function attach(rt, req, res) {
     booting: true,
     closed: false,
     queue: [],
+    queueBytes: 0,
     send(payload) {
       if (this.closed) return;
       try {
@@ -1130,14 +1201,17 @@ function attach(rt, req, res) {
   };
   rt.clients.add(client);
   rt.lastUsed = Date.now();
-  req.on("close", () => {
+  const forget = () => {
+    if (client.closed) return;
     client.closed = true;
     rt.clients.delete(client);
     rt.lastUsed = Date.now();
     try {
       res.end();
     } catch {}
-  });
+  };
+  req.on("close", forget);
+  res.on("error", forget);
   bootstrap(rt, client).catch(() => {});
 }
 
@@ -1325,10 +1399,6 @@ async function serveMedia(res, url) {
   }
 }
 
-// Vendor bundles are the bulk of a cold start and they never change between
-// builds of this file, so keep their gzip in memory and hand out 304s.
-const gzipCache = new Map();
-
 // A URL that changes with the content can be cached forever: the browser then
 // paints from cache on a reload — /new and /resume both reload — instead of
 // waiting for the stylesheet, and an edited file gets a new URL by itself.
@@ -1374,29 +1444,14 @@ async function serveStatic(req, res, pathname, version) {
   }
 
   const type = MIME[path.extname(file)] || "application/octet-stream";
-  const headers = {
+  // The page names each asset by its content, so a versioned URL never
+  // changes and the browser's own cache holds it. No second cache here.
+  res.writeHead(200, {
     "content-type": type,
-    // The page names each asset by its content, so a versioned URL never
-    // changes and a reload paints from cache without revalidating. Anything
-    // unversioned (a hard reload, a stale tab) revalidates as before.
     "cache-control": fixed ? IMMUTABLE : "no-cache",
     etag,
-    vary: "accept-encoding",
-  };
-  const compressible = /^(text\/|application\/(json|javascript)|image\/svg)/.test(type);
-  let out = body;
-  if (compressible && /\bgzip\b/.test(String(req.headers["accept-encoding"] || ""))) {
-    const key = etag;
-    let gz = gzipCache.get(key);
-    if (!gz) {
-      gz = gzipSync(body);
-      gzipCache.set(key, gz);
-    }
-    out = gz;
-    headers["content-encoding"] = "gzip";
-  }
-  res.writeHead(200, headers);
-  res.end(out);
+  });
+  res.end(body);
   return true;
 }
 
@@ -1548,7 +1603,7 @@ async function route(req, res) {
       pid: process.pid,
       cwd: CWD,
       port: actualPort,
-      sessions: runtimes.size,
+      sessions: [...runtimes.values()].filter((rt) => !rt.disposed && !rt.dead).length,
     });
   }
 
@@ -1635,7 +1690,8 @@ setInterval(() => {
   for (const [id, rt] of runtimes) {
     if (rt.disposed || rt.streaming || rt.compacting || rt.clients.size) continue;
     if (now - rt.lastUsed < IDLE_SECONDS * 1000) continue;
-    runtimes.delete(id);
+    // Keep it in the pool until `exited` settles; a URL opened in that window
+    // waits for the old pi instead of starting a second writer.
     console.log(`pib: closing idle session ${id}`);
     disposeRuntime(rt);
   }
@@ -1648,18 +1704,9 @@ async function shutdown(code = 0) {
   if (shuttingDown) return;
   shuttingDown = true;
   server.close();
-  for (const rt of runtimes.values()) disposeRuntime(rt);
-  await Promise.all(
-    [...children].map(
-      (pi) =>
-        new Promise((resolve) => {
-          if (pi.exitCode !== null || pi.signalCode !== null) return resolve();
-          const done = () => resolve();
-          pi.once("exit", done);
-          pi.once("close", done);
-        }),
-    ),
-  );
+  const all = [...runtimes.values()];
+  for (const rt of all) disposeRuntime(rt, { hold: true });
+  await Promise.all(all.map((rt) => rt.exited));
   process.exit(code);
 }
 

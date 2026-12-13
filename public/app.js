@@ -234,23 +234,91 @@
     extensions: [mathBlock, mathInline],
   });
 
-  // A streaming message repaints all of its blocks, not just the one that
-  // changed; remembering the last parse per text keeps a tool update from
-  // re-parsing the prose above it.
+  // A settled message is parsed once and cached by text. A streaming one grows
+  // by appending: tokenize only the pending tail, freeze every completed
+  // top-level block once, and re-parse just the last two blocks (the frontier
+  // plus a margin). A delta then costs O(tail), not O(whole reply). The final
+  // message gets one canonical full parse, which heals any mid-stream guess.
   const mdCache = new Map();
+  const streamMd = new WeakMap();
 
-  function md(text) {
-    const hit = mdCache.get(text);
-    if (hit !== undefined) return hit;
-    let html;
+  function parseHtml(src) {
     try {
-      html = marked.parse(text);
+      return marked.parse(src);
     } catch {
-      html = `<pre>${esc(text)}</pre>`;
+      return `<pre>${esc(src)}</pre>`;
     }
-    if (mdCache.size >= 80) mdCache.delete(mdCache.keys().next().value);
-    mdCache.set(text, html);
-    return html;
+  }
+
+  function parseTokens(tokens) {
+    try {
+      return marked.parser(tokens);
+    } catch {
+      return tokens.map((t) => esc(t.raw)).join("");
+    }
+  }
+
+  // A token that is only a list marker, or a setext-looking heading, will be
+  // reinterpreted when the next characters arrive. Freezing it would keep the
+  // wrong interpretation forever, so leave it in the unstable tail.
+  function settledToken(t) {
+    if (t.type === "list") return (t.items || []).some((item) => String(item.text || "").trim());
+    if (t.type === "heading") return /^#{1,6}\s/.test(t.raw);
+    return true;
+  }
+
+  function md(text, block, streaming) {
+    if (!streaming || !block) {
+      const hit = mdCache.get(text);
+      if (hit !== undefined) return hit;
+      const html = parseHtml(text);
+      if (mdCache.size >= 80) mdCache.delete(mdCache.keys().next().value);
+      mdCache.set(text, html);
+      return html;
+    }
+    let st = streamMd.get(block);
+    if (!st) {
+      st = { text: "", frozen: "", pending: "", html: "" };
+      streamMd.set(block, st);
+    }
+    if (st.text === text) return st.html;
+    if (!text.startsWith(st.text)) {
+      // Not an append — the settled blocks replaced the live ones.
+      st.text = "";
+      st.frozen = "";
+      st.pending = "";
+    }
+    const src = st.pending + text.slice(st.text.length);
+    st.text = text;
+    let tokens;
+    try {
+      tokens = marked.lexer(src);
+    } catch {
+      return (st.html = `<pre>${esc(text)}</pre>`);
+    }
+    // Freeze only up to the last blank line: a block after it can still be
+    // reinterpreted by the characters that follow (a bare list marker, a
+    // setext heading, a mid-token chunk boundary). The rest stays live.
+    const cut = src.lastIndexOf("\n\n") + 2;
+    let used = 0;
+    let freeze = 0;
+    while (cut > 0 && freeze < tokens.length && used + tokens[freeze].raw.length <= cut) {
+      used += tokens[freeze].raw.length;
+      freeze++;
+    }
+    while (freeze > 0 && tokens.slice(0, freeze).some((t) => !settledToken(t))) freeze--;
+    if (freeze > 0) {
+      used = 0;
+      for (let i = 0; i < freeze; i++) used += tokens[i].raw.length;
+      const settled = tokens.slice(0, freeze);
+      settled.links = tokens.links;
+      st.frozen += parseTokens(settled);
+      st.pending = src.slice(used);
+    } else {
+      st.pending = src;
+    }
+    st.html = st.frozen + (st.pending ? parseHtml(st.pending) : "");
+    return st.html;
   }
 
   // ------------------------------------------------------------ pi messages
@@ -639,7 +707,7 @@
       const b = blocks[i];
       if (b.kind === "text") {
         if (!b.text) continue;
-        out += `<div class="md">${md(b.text)}</div>`;
+        out += `<div class="md">${md(b.text, b, msg.live)}</div>`;
       } else if (b.kind === "thinking") {
         if (!b.text) continue;
         out += thinkHtml(b, i, i === thinkingAt);
@@ -914,19 +982,20 @@
   }
 
   let frame = 0;
-  let lastFlush = 0;
   const dirty = new Set();
 
-  // Repaint at most ~20x/s: long thinking texts are re-rendered whole.
+  // One paint per display frame. Deltas can arrive many times between frames;
+  // the dirty set folds them into a single repaint.
   function schedule(msg) {
     dirty.add(msg);
     if (frame) return;
-    frame = setTimeout(flush, Math.max(0, 50 - (performance.now() - lastFlush)));
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      flush();
+    });
   }
 
   function flush() {
-    frame = 0;
-    lastFlush = performance.now();
     const pinned = stick;
     for (const msg of dirty) {
       if (msg._node) paint(msg._node, msg);
@@ -1376,7 +1445,6 @@
     renderTags();
     renderAttachments();
     grow();
-
     // While the agent runs, a new prompt is queued by pi. Keep it out of the
     // transcript (it is not part of the conversation yet) and pin it below the
     // streaming answer until pi delivers it.
@@ -2070,7 +2138,7 @@
       case "agent_settled": {
         S.streaming = false;
         S.phase = "idle";
-            S.pending = [];
+        S.pending = [];
         renderQueued();
         for (const m of S.messages) {
           if (m.role === "assistant" && m.live) {

@@ -50,10 +50,15 @@ async function open() {
     console.log(`pib: ${url}  (${cwd})`);
     return;
   }
-  if (record && isPibServer(record.pid)) {
+  const stopping = record
+    ? isPibServer(record.pid, record)
+      ? record.pid
+      : (await liveRecord(record))?.pid
+    : null;
+  if (stopping) {
     // The health endpoint stops listening as soon as shutdown begins. The
     // process is still alive while pi is finishing a run or a compaction.
-    await waitForExit(record.pid, "pib: pib is stopping...");
+    await waitForServerExit(stopping, "pib: pib is stopping...");
   }
   if (record) rmSync(RECORD, { force: true });
 
@@ -109,7 +114,7 @@ async function stop() {
     console.log("pib: not running");
     return true;
   }
-  let pid = isPibServer(record.pid) ? record.pid : null;
+  let pid = isPibServer(record.pid, record) ? record.pid : null;
   if (!pid) {
     const live = await liveRecord(record);
     pid = live?.pid ?? null;
@@ -131,7 +136,7 @@ async function stop() {
   }
   // Wait for the process itself, not for its port: the server stops listening
   // as soon as shutdown begins, while pi is still finishing behind it.
-  await waitForExit(pid, "pib: stopping...");
+  await waitForServerExit(pid, "pib: stopping...");
   rmSync(RECORD, { force: true });
   console.log(`pib: stop successfully in ${formatDuration(Date.now() - started)}`);
   return true;
@@ -205,10 +210,19 @@ function isRunning(pid) {
   }
 }
 
-function isPibServer(pid) {
+function isPibServer(pid, record) {
   try {
-    const args = readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0");
-    return args.includes(SERVER);
+    const args = readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").filter(Boolean);
+    if (!args.includes(SERVER)) return false;
+    // A recycled PID must not make us signal an unrelated pib on another
+    // port or in another directory.
+    if (record) {
+      const port = args.indexOf("--port");
+      const cwd = args.indexOf("--cwd");
+      if (port < 0 || args[port + 1] !== String(record.port)) return false;
+      if (cwd < 0 || args[cwd + 1] !== record.cwd) return false;
+    }
+    return true;
   } catch {
     return false;
   }
@@ -218,13 +232,18 @@ function formatDuration(ms) {
   return `${(ms / 1000).toFixed(1)}s`;
 }
 
-async function waitForExit(pid, label) {
+// One bounded waiter shared by `open` and `stop`. The server escalates its
+// pi children itself; this is only the CLI's last resort if the server itself
+// refuses to go away.
+async function waitForServerExit(pid, label) {
   if (!isRunning(pid)) return;
   const started = Date.now();
+  const limit = 5 * 60 * 1000;
   const frames = ["-", "\\", "|", "/"];
   const tty = Boolean(process.stdout.isTTY);
   let frame = 0;
   let timer = null;
+  let forced = false;
   const paint = () => {
     if (!tty) return;
     const line = `${label} ${frames[frame++ % frames.length]} ${formatDuration(Date.now() - started)}`;
@@ -236,7 +255,19 @@ async function waitForExit(pid, label) {
   } else {
     console.log(label);
   }
-  while (isRunning(pid)) await sleep(120);
+  while (isRunning(pid)) {
+    if (Date.now() - started > limit && !forced) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {}
+      forced = true;
+    }
+    if (Date.now() - started > limit + 10000) {
+      console.error(`pib: pid ${pid} did not exit; giving up`);
+      break;
+    }
+    await sleep(120);
+  }
   if (timer) clearInterval(timer);
   if (tty) process.stdout.write("\r\x1b[2K");
 }

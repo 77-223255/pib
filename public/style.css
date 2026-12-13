@@ -703,7 +703,6 @@ button.tool-h {
   margin-right: 0.6em;
 }
 
-.note.summary,
 .note.custom {
   color: var(--dim);
 }

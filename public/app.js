@@ -47,7 +47,6 @@
     blocks: [],
     images: [],
     instance: null,
-    sessionId: null,
   };
 
   const R = { open: false, loading: false, all: [], scope: "cwd", items: [], index: 0, pendingDelete: null, error: "" };
@@ -634,6 +633,43 @@
   // back to a JSON argument block plus its output.
   const PLAIN_OUTPUT = new Set(["bash", "powershell", "grep", "find", "ls", "web_fetch", "web_search", "tool_search"]);
 
+  // Tool results never mutate in place, so reference comparison is exact
+  // and avoids re-escaping a large output on every streaming frame. The index
+  // is part of the key too: a block that moves needs fresh data-i/data-key.
+  const toolHtmlCache = new WeakMap();
+
+  function cachedToolHtml(b, index) {
+    const cached = toolHtmlCache.get(b);
+    if (
+      cached &&
+      cached.index === index &&
+      cached.open === b.open &&
+      cached.name === b.name &&
+      cached.args === b.args &&
+      cached.running === b.running &&
+      cached.error === b.isError &&
+      cached.output === b.output &&
+      cached.details === b.details &&
+      cached.images === b.images
+    ) {
+      return cached.html;
+    }
+    const html = toolHtml(b, index);
+    toolHtmlCache.set(b, {
+      index,
+      html,
+      open: b.open,
+      name: b.name,
+      args: b.args,
+      running: b.running,
+      error: b.isError,
+      output: b.output,
+      details: b.details,
+      images: b.images,
+    });
+    return html;
+  }
+
   function toolHtml(b, index) {
     const name = b.name || "tool";
     const args = b.args || {};
@@ -712,30 +748,7 @@
         if (!b.text) continue;
         out += thinkHtml(b, i, i === thinkingAt);
       } else if (b.kind === "tool") {
-        // Tool results never mutate in place, so reference comparison is exact
-        // and avoids re-escaping a large output on every streaming frame.
-        if (
-          !b._html ||
-          b._cOpen !== b.open ||
-          b._cName !== b.name ||
-          b._cArgs !== b.args ||
-          b._cRunning !== b.running ||
-          b._cError !== b.isError ||
-          b._cOutput !== b.output ||
-          b._cDetails !== b.details ||
-          b._cImages !== b.images
-        ) {
-          b._html = toolHtml(b, i);
-          b._cOpen = b.open;
-          b._cName = b.name;
-          b._cArgs = b.args;
-          b._cRunning = b.running;
-          b._cError = b.isError;
-          b._cOutput = b.output;
-          b._cDetails = b.details;
-          b._cImages = b.images;
-        }
-        out += b._html;
+        out += cachedToolHtml(b, i);
       }
     }
     if (!msg.live && msg.error) out += `<div class="note err">${esc(msg.error)}</div>`;
@@ -906,7 +919,7 @@
         `</div></div>`;
     } else if (msg.role === "note") {
       html = `<div class="note${msg.tone === "err" ? " err" : ""}">${esc(msg.text)}</div>`;
-    } else if (msg.role === "summary" || msg.role === "custom") {
+    } else if (msg.role === "custom") {
       html =
         `<div class="note ${msg.role}"><span class="note-label">${esc(msg.label)}</span>` +
         `${esc(msg.text)}` +
@@ -934,7 +947,6 @@
       }
       node._html = html;
       node.innerHTML = html;
-      msg._bytes = html.length;
       if (after) {
         msg._states = after;
         if (before) {
@@ -1154,22 +1166,18 @@
       statusLeft._html = leftHtml;
     }
 
-    const rightKey = [name, provider, think].join("\u0000");
-    if (statusRight._key !== rightKey) {
-      const rightHtml =
-        modelNameHtml(name) +
-        (provider
-          ? `<span class="provider">${esc(provider)}</span>`
-          : "") +
-        (think
-          ? `<span class="think-level" style="--lv:${thinkColor(think)}">${esc(THINK_LABEL[think] || think)}</span>`
-          : "");
-      // Rebuilding innerHTML restarts CSS animations, so only replace it when it changes.
-      if (statusRight._html !== rightHtml) {
-        statusRight.innerHTML = rightHtml;
-        statusRight._html = rightHtml;
-      }
-      statusRight._key = rightKey;
+    const rightHtml =
+      modelNameHtml(name) +
+      (provider
+        ? `<span class="provider">${esc(provider)}</span>`
+        : "") +
+      (think
+        ? `<span class="think-level" style="--lv:${thinkColor(think)}">${esc(THINK_LABEL[think] || think)}</span>`
+        : "");
+    // Rebuilding innerHTML restarts CSS animations, so only replace it when it changes.
+    if (statusRight._html !== rightHtml) {
+      statusRight.innerHTML = rightHtml;
+      statusRight._html = rightHtml;
     }
 
     stopBtn.hidden = !running;
@@ -1185,7 +1193,6 @@
 
   function applyTheme(t) {
     if (!t) return;
-    statusRight._key = null;
     const root = document.documentElement.style;
     const map = {
       "--bg": t.bg,
@@ -1203,7 +1210,6 @@
       "--cyan": t.cyan,
       "--blue": t.blue,
       "--magenta": t.magenta,
-      "--brown": t.brown,
     };
     for (const [k, v] of Object.entries(map)) if (hex(v)) root.setProperty(k, v);
     // Which colour a tool wears, and what code is highlighted with, come from
@@ -1215,8 +1221,6 @@
     if (t.mono) root.setProperty("--mono", t.mono);
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.content = t.bg;
-    const icon = document.querySelector('link[rel="icon"]');
-    if (icon) icon.href = `/favicon.svg?v=${encodeURIComponent(t.bg + t.accent)}`;
     updateStatus();
   }
 
@@ -1836,7 +1840,7 @@
       const data = await get("/api/sessions");
       R.all = (data.sessions || []).map((s) => ({
         ...s,
-        current: s.id === (S.sessionId || SID),
+        current: s.id === SID,
       }));
       applyResumeFilter();
     } catch (err) {
@@ -1940,7 +1944,6 @@
     S.home = d.home || "";
     S.model = d.state?.model || null;
     S.thinking = d.state?.thinkingLevel || null;
-    S.sessionId = d.state?.sessionId || S.sessionId;
     S.streaming = Boolean(d.state?.isStreaming);
     S.phase = S.streaming ? "running" : "idle";
     S.contextUsage = d.contextUsage || null;
@@ -2429,8 +2432,9 @@
   // Installable as an app, and its shell works offline; see public/sw.js.
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
 
-  // One connection; the browser owns the retry: the server says `retry: 1000`
-  // and EventSource reconnects on its own.
+  // One connection; on error the client closes it and reconnects itself with
+  // capped exponential backoff, reset on hello. The server's `retry: 1000` is
+  // only a hint.
   let source = null;
   let retry = 1000;
   let retryTimer = 0;

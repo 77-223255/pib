@@ -65,7 +65,6 @@ function themeFrom(colors) {
     cyan: c.cyan || "#6fc3df",
     blue: c.blue || "#7aa2f7",
     magenta: c.magenta || "#d183e8",
-    brown: c.brown || "#a0715a",
   };
 }
 
@@ -1112,7 +1111,6 @@ async function bootstrap(rt, client) {
         // pi is authoritative; the local flag is only a fallback when the
         // state RPC failed, so a missed settle cannot stick "running" on.
         isStreaming: state.success ? Boolean(s.isStreaming) : rt.streaming,
-        sessionId: s.sessionId || rt.id,
       },
       messages: kept,
       omitted,
@@ -1238,16 +1236,16 @@ function missingSession(res) {
 // ---------------------------------------------------------------- per-session routes
 
 async function handleSessionRoute(rt, req, res, url, sub) {
-  if (req.method === "GET" && sub === "/events") {
+  if (sub === "/events") {
     attach(rt, req, res);
     return;
   }
 
-  if (req.method === "POST" && sub === "/send") return handleSend(rt, req, res);
-  if (req.method === "POST" && sub === "/stop") return handleStop(rt, req, res);
-  if (req.method === "POST" && sub === "/command") return handleCommand(rt, req, res);
+  if (sub === "/send") return handleSend(rt, req, res);
+  if (sub === "/stop") return handleStop(rt, req, res);
+  if (sub === "/command") return handleCommand(rt, req, res);
 
-  if (req.method === "GET" && sub === "/models") {
+  if (sub === "/models") {
     rt.lastUsed = Date.now();
     try {
       const [available, state] = await Promise.all([
@@ -1271,7 +1269,7 @@ async function handleSessionRoute(rt, req, res, url, sub) {
     }
   }
 
-  if (req.method === "GET" && sub === "/thinking") {
+  if (sub === "/thinking") {
     rt.lastUsed = Date.now();
     try {
       const [available, state] = await Promise.all([

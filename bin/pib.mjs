@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // pib — start the pib web page, stop it, or reload it. That is the whole CLI.
 import { spawn } from "node:child_process";
-import { closeSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -41,7 +41,8 @@ async function open() {
   const root = path.parse(process.cwd()).root;
   const cwd = process.cwd() === root ? homedir() : process.cwd();
   const record = readRecord();
-  if (record && (await alive(record))) {
+  const live = record ? await probe(record) : null;
+  if (live) {
     // Every run is a new session, like `pi` in a terminal; the server is just
     // the shared pool. Minting before the tab opens means the URL is unique,
     // so the browser cannot focus an older window instead of making a new one.
@@ -50,15 +51,11 @@ async function open() {
     console.log(`pib: ${url}  (${cwd})`);
     return;
   }
-  const stopping = record
-    ? isPibServer(record.pid, record)
-      ? record.pid
-      : (await liveRecord(record))?.pid
-    : null;
-  if (stopping) {
-    // The health endpoint stops listening as soon as shutdown begins. The
-    // process is still alive while pi is finishing a run or a compaction.
-    await waitForServerExit(stopping, "pib: pib is stopping...");
+  // Health closes as soon as shutdown begins while pi may still be writing.
+  // Wait only for a process we can identify as this server's, so no second
+  // writer starts on the same session file. A stale pid is never signalled.
+  if (record && isPibServer(record.pid, record)) {
+    await waitForServerExit(record.pid, "pib: pib is stopping...");
   }
   if (record) rmSync(RECORD, { force: true });
 
@@ -97,8 +94,7 @@ async function open() {
     await sleep(150);
   }
 
-  console.error("pib: server did not start. Last log lines:");
-  console.error(tailLog());
+  console.error(`pib: server did not start; see ${LOG}`);
   try {
     child.kill();
   } catch {}
@@ -114,29 +110,36 @@ async function stop() {
     console.log("pib: not running");
     return true;
   }
-  let pid = isPibServer(record.pid, record) ? record.pid : null;
-  if (!pid) {
-    const live = await liveRecord(record);
-    pid = live?.pid ?? null;
-  }
-  if (!pid) {
+  // Health carries the server's own pid and a matching cwd; that is the only
+  // identity we trust before signalling a process.
+  const live = await probe(record);
+  const pid = live?.pid ?? (isPibServer(record.pid, record) ? record.pid : null);
+  if (!pid || !isRunning(pid)) {
     rmSync(RECORD, { force: true });
     console.log("pib: not running");
     return true;
   }
-  try {
+  if (live) {
     // The server owns every pi child; signal only the server so it can close
-    // their stdin and let pi finish its pending work in its own time.
-    process.kill(pid, "SIGTERM");
-  } catch (e) {
-    if (e.code !== "ESRCH") {
-      console.error(`pib: could not stop pid ${pid}: ${e.message || e}`);
-      return false;
+    // their stdin and let pi finish its pending work in its own time. A server
+    // that already closed health is shutting down: it needs no second signal.
+    try {
+      process.kill(pid, "SIGTERM");
+    } catch (e) {
+      if (e.code !== "ESRCH") {
+        console.error(`pib: could not stop pid ${pid}: ${e.message || e}`);
+        return false;
+      }
     }
   }
   // Wait for the process itself, not for its port: the server stops listening
-  // as soon as shutdown begins, while pi is still finishing behind it.
-  await waitForServerExit(pid, "pib: stopping...");
+  // as soon as shutdown begins, while pi is still finishing behind it. Never
+  // kill a process we did not just signal — it may still be healthy.
+  const exited = await waitForServerExit(pid, "pib: stopping...", { kill: Boolean(live) });
+  if (!exited) {
+    console.error(`pib: pid ${pid} did not exit; record kept at ${RECORD}`);
+    return false;
+  }
   rmSync(RECORD, { force: true });
   console.log(`pib: stop successfully in ${formatDuration(Date.now() - started)}`);
   return true;
@@ -192,15 +195,6 @@ async function probe(record) {
   return null;
 }
 
-async function alive(record) {
-  return Boolean(await probe(record));
-}
-
-async function liveRecord(record) {
-  const body = await probe(record);
-  return body ? { ...record, pid: body.pid } : null;
-}
-
 function isRunning(pid) {
   try {
     process.kill(pid, 0);
@@ -210,19 +204,15 @@ function isRunning(pid) {
   }
 }
 
+// Read-only identity check for the shutdown window, when health is already
+// gone. Verifying the command line keeps a recycled pid from being waited on.
 function isPibServer(pid, record) {
   try {
     const args = readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").filter(Boolean);
     if (!args.includes(SERVER)) return false;
-    // A recycled PID must not make us signal an unrelated pib on another
-    // port or in another directory.
-    if (record) {
-      const port = args.indexOf("--port");
-      const cwd = args.indexOf("--cwd");
-      if (port < 0 || args[port + 1] !== String(record.port)) return false;
-      if (cwd < 0 || args[cwd + 1] !== record.cwd) return false;
-    }
-    return true;
+    const port = args.indexOf("--port");
+    const cwd = args.indexOf("--cwd");
+    return port >= 0 && args[port + 1] === String(record.port) && cwd >= 0 && args[cwd + 1] === record.cwd;
   } catch {
     return false;
   }
@@ -235,28 +225,14 @@ function formatDuration(ms) {
 // One bounded waiter shared by `open` and `stop`. The server escalates its
 // pi children itself; this is only the CLI's last resort if the server itself
 // refuses to go away.
-async function waitForServerExit(pid, label) {
-  if (!isRunning(pid)) return;
+async function waitForServerExit(pid, label, { kill = true } = {}) {
+  if (!isRunning(pid)) return true;
   const started = Date.now();
   const limit = 5 * 60 * 1000;
-  const frames = ["-", "\\", "|", "/"];
-  const tty = Boolean(process.stdout.isTTY);
-  let frame = 0;
-  let timer = null;
   let forced = false;
-  const paint = () => {
-    if (!tty) return;
-    const line = `${label} ${frames[frame++ % frames.length]} ${formatDuration(Date.now() - started)}`;
-    process.stdout.write(`\r${line}`);
-  };
-  if (tty) {
-    paint();
-    timer = setInterval(paint, 120);
-  } else {
-    console.log(label);
-  }
+  console.log(label);
   while (isRunning(pid)) {
-    if (Date.now() - started > limit && !forced) {
+    if (kill && Date.now() - started > limit && !forced) {
       try {
         process.kill(pid, "SIGKILL");
       } catch {}
@@ -268,8 +244,7 @@ async function waitForServerExit(pid, label) {
     }
     await sleep(120);
   }
-  if (timer) clearInterval(timer);
-  if (tty) process.stdout.write("\r\x1b[2K");
+  return !isRunning(pid);
 }
 
 function freePort(start) {
@@ -290,26 +265,6 @@ function freePort(start) {
     };
     tryNext();
   });
-}
-
-function tailLog() {
-  let fd;
-  try {
-    fd = openSync(LOG, "r");
-    const size = fstatSync(fd).size;
-    const start = Math.max(0, size - 8192);
-    const buf = Buffer.alloc(size - start);
-    const bytes = readSync(fd, buf, 0, buf.length, start);
-    return buf.subarray(0, bytes).toString("utf8").trim().split("\n").slice(-12).join("\n");
-  } catch {
-    return "(no log)";
-  } finally {
-    if (fd !== undefined) {
-      try {
-        closeSync(fd);
-      } catch {}
-    }
-  }
 }
 
 function sleep(ms) {

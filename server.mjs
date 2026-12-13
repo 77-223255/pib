@@ -358,21 +358,29 @@ function makeRuntime({ id = null, file = null, cwd = CWD } = {}) {
     seq: 0,
     clients: new Set(),
     eventSeq: 0,
+    // One lifecycle state. get_state is the authority for what clients see;
+    // these two flags only keep an in-flight run or compaction from being
+    // reaped while no events happen to arrive. agent_start can repeat before
+    // a single agent_settled, so streaming is idempotent (not a counter).
+    state: "live", // "live" -> "closing" -> "ended"
     streaming: false,
     compacting: false,
-    dead: false,
     lastQueue: { steering: [], followUp: [] },
     replay: [],
     stdoutBuf: "",
     lastUsed: Date.now(),
     contextTimer: null,
-    disposed: false,
-    closing: false,
-    finished: false,
     exited: null,
   };
   startRuntime(rt);
   return rt;
+}
+
+// exitCode/signalCode are set as soon as the child exits, while `close` may
+// still be draining stdout. In that window the runtime is no longer usable,
+// but it stays in the pool so no second writer can start.
+function gone(rt) {
+  return rt.state !== "live" || rt.pi.exitCode !== null || rt.pi.signalCode !== null;
 }
 
 function dropRuntime(rt) {
@@ -409,17 +417,6 @@ function startRuntime(rt) {
   pi.stdout.on("error", () => {});
   pi.stderr.on("error", () => {});
 
-  pi.on("error", (err) => {
-    rt.dead = true;
-    rt.streaming = false;
-    rt.compacting = false;
-    const reason = String(err.message || err);
-    for (const [, p] of rt.pending) p.reject(new Error(reason));
-    rt.pending = new Map();
-    // The single `dead` notification and pool removal happen in finishRuntime,
-    // once the process is really gone.
-  });
-
   // Strict JSONL framing on LF only (see pi docs: readline splits on U+2028).
   pi.stdout.setEncoding("utf8");
   pi.stdout.on("data", (chunk) => {
@@ -442,10 +439,9 @@ function startRuntime(rt) {
   pi.stderr.setEncoding("utf8");
   pi.stderr.on("data", (d) => process.stderr.write(d));
 
+  // A pending RPC must not wait for stdout to drain when pi is already gone;
+  // final cleanup still belongs to close -> finishRuntime.
   pi.on("exit", () => {
-    rt.dead = true;
-    rt.streaming = false;
-    rt.compacting = false;
     for (const [, p] of rt.pending) p.reject(new Error("pi process exited"));
     rt.pending = new Map();
   });
@@ -455,11 +451,8 @@ function startRuntime(rt) {
 // their streams are closed, pending RPCs settle once, and the id leaves the
 // pool only here.
 function finishRuntime(rt, result) {
-  if (rt.finished) return;
-  rt.finished = true;
-  rt.dead = true;
-  rt.streaming = false;
-  rt.compacting = false;
+  if (rt.state === "ended") return;
+  rt.state = "ended";
   for (const [, p] of rt.pending) p.reject(new Error(result.error || "pi process exited"));
   rt.pending = new Map();
   if (rt.contextTimer) {
@@ -477,46 +470,9 @@ function finishRuntime(rt, result) {
   dropRuntime(rt);
 }
 
-// Graceful close with escalation: stdin EOF, SIGTERM, SIGKILL. `hold` keeps
-// the timers referenced during shutdown so the process cannot exit before the
-// escalation finishes; idle sessions leave them unref'd.
-function closeRuntime(rt, hold = false) {
-  if (rt.closing) {
-    // Shutdown may arrive after an idle close: re-reference the timers so
-    // Node stays alive long enough to finish the escalation.
-    if (hold) for (const t of rt._exitTimers || []) t.ref?.();
-    return rt.exited;
-  }
-  rt.closing = true;
-  try {
-    rt.pi.stdin.end();
-  } catch {}
-  const term = setTimeout(() => {
-    try {
-      rt.pi.kill("SIGTERM");
-    } catch {}
-  }, 5000);
-  const kill = setTimeout(() => {
-    try {
-      rt.pi.kill("SIGKILL");
-    } catch {}
-  }, 12000);
-  rt._exitTimers = [term, kill];
-  if (!hold) {
-    term.unref?.();
-    kill.unref?.();
-  }
-  rt.exited.then(() => {
-    clearTimeout(term);
-    clearTimeout(kill);
-    rt._exitTimers = [];
-  });
-  return rt.exited;
-}
-
 function rpc(rt, command, timeoutMs = 30000) {
   return new Promise((resolve, reject) => {
-    if (rt.dead) return reject(new Error("pi process is not running"));
+    if (gone(rt)) return reject(new Error("pi process is not running"));
     const id = `pib-${++rt.seq}`;
     const timer = setTimeout(() => {
       rt.pending.delete(id);
@@ -543,16 +499,16 @@ function rpc(rt, command, timeoutMs = 30000) {
 }
 
 async function refreshContext(rt) {
-  if (!rt.clients.size || rt.dead) return;
+  if (!rt.clients.size || gone(rt)) return;
   try {
     const stats = await rpc(rt, { type: "get_session_stats" }, 20000);
-    if (!stats.success || rt.dead) return;
+    if (!stats.success || gone(rt)) return;
     broadcast(rt, { type: "context", contextUsage: stats.data?.contextUsage || null });
   } catch {}
 }
 
 function queueContext(rt) {
-  if (!rt.clients.size || rt.dead || rt.contextTimer) return;
+  if (!rt.clients.size || gone(rt) || rt.contextTimer) return;
   rt.contextTimer = setTimeout(() => {
     rt.contextTimer = null;
     refreshContext(rt);
@@ -561,6 +517,9 @@ function queueContext(rt) {
 }
 
 function onRecord(rt, rec) {
+  // Any traffic means this runtime is in use: the idle clock follows the run,
+  // not just viewer connects and commands.
+  rt.lastUsed = Date.now();
   if (rec.type === "response" && rec.id && rt.pending.has(rec.id)) {
     // Everything before this answer is what the answer reflects; records that
     // share its stdout chunk but come after it are not in it.
@@ -590,14 +549,13 @@ function onRecord(rt, rec) {
     }
     return;
   }
+  // pi may emit several agent_start/agent_end runs before one agent_settled
+  // (retries, steering, follow-ups), so streaming is a flag, not a counter.
+  // These only guard idle reaping; clients read pi's own get_state.
   if (rec.type === "agent_start") rt.streaming = true;
+  if (rec.type === "agent_settled") rt.streaming = false;
   if (rec.type === "compaction_start") rt.compacting = true;
   if (rec.type === "compaction_end") rt.compacting = false;
-  if (rec.type === "agent_settled") {
-    rt.streaming = false;
-    // The idle clock starts when the run ends, not when its last viewer left.
-    rt.lastUsed = Date.now();
-  }
   if (rec.type === "queue_update") rt.lastQueue = { steering: rec.steering || [], followUp: rec.followUp || [] };
   rec.seq = ++rt.eventSeq;
   trackReplay(rt, rec);
@@ -745,7 +703,7 @@ async function getRuntime(id) {
   const pendingOpen = (async () => {
     const existing = runtimes.get(id);
     if (existing) {
-      if (!existing.disposed) return existing;
+      if (existing.state === "live") return existing;
       await existing.exited;
       dropRuntime(existing);
     }
@@ -761,7 +719,7 @@ async function getRuntime(id) {
     const rt = makeRuntime({ id, file, cwd: dir });
     runtimes.set(id, rt);
     // A spawn error can land before this line; do not keep a corpse.
-    if (rt.dead) runtimes.delete(id);
+    if (gone(rt)) runtimes.delete(id);
     return rt;
   })();
   opening.set(id, pendingOpen);
@@ -772,15 +730,44 @@ async function getRuntime(id) {
   }
 }
 
+// Graceful close with escalation: stdin EOF, SIGTERM, SIGKILL. One entry
+// point for idle close and shutdown; `hold` keeps the timers referenced so
+// Node stays alive long enough for the escalation.
 function disposeRuntime(rt, { hold = false } = {}) {
-  if (rt.disposed) return rt.exited;
-  rt.disposed = true;
-  rt.dead = true;
+  if (rt.state !== "live") {
+    // Shutdown may arrive after an idle close: re-reference the timers.
+    if (hold) for (const t of rt._exitTimers || []) t.ref?.();
+    return rt.exited;
+  }
+  rt.state = "closing";
   if (rt.contextTimer) {
     clearTimeout(rt.contextTimer);
     rt.contextTimer = null;
   }
-  return closeRuntime(rt, hold);
+  try {
+    rt.pi.stdin.end();
+  } catch {}
+  const term = setTimeout(() => {
+    try {
+      rt.pi.kill("SIGTERM");
+    } catch {}
+  }, 5000);
+  const kill = setTimeout(() => {
+    try {
+      rt.pi.kill("SIGKILL");
+    } catch {}
+  }, 12000);
+  rt._exitTimers = [term, kill];
+  if (!hold) {
+    term.unref?.();
+    kill.unref?.();
+  }
+  rt.exited.then(() => {
+    clearTimeout(term);
+    clearTimeout(kill);
+    rt._exitTimers = [];
+  });
+  return rt.exited;
 }
 
 // ---------------------------------------------------------------- sessions on disk
@@ -899,8 +886,8 @@ async function handleDeleteSession(req, res) {
     if (!head) return json(res, 400, { ok: false, error: "not a session file" });
     for (const rt of [...runtimes.values()]) {
       if ((rt.file && path.resolve(rt.file) === path.resolve(file)) || rt.id === head.header.id) {
-        if (!rt.disposed) return json(res, 409, { ok: false, error: "cannot delete an open session" });
-        // A disposed runtime may still be writing its last entries. Delete only
+        if (rt.state !== "closing") return json(res, 409, { ok: false, error: "cannot delete an open session" });
+        // A closing runtime may still be writing its last entries. Delete only
         // after pi is really gone, so the file cannot come back to life.
         await rt.exited;
       }
@@ -1018,8 +1005,14 @@ async function handleSend(rt, req, res) {
   if (!message && images.length === 0) return json(res, 400, { ok: false, error: "empty message" });
   const command = { type: "prompt", message };
   if (images.length) command.images = images;
-  if (rt.streaming) command.streamingBehavior = "steer";
   try {
+    // pi owns the streaming state; a failed probe must not block the prompt.
+    let streaming = rt.streaming;
+    try {
+      const state = await rpc(rt, { type: "get_state" }, 5000);
+      if (state.success) streaming = Boolean(state.data?.isStreaming);
+    } catch {}
+    if (streaming) command.streamingBehavior = "steer";
     const result = await rpc(rt, command);
     if (!result.success) return json(res, 400, { ok: false, error: result.error || "prompt failed" });
     return json(res, 200, {
@@ -1110,13 +1103,15 @@ async function bootstrap(rt, client) {
       home: homedir(),
       instance: INSTANCE,
       theme,
-      dead: rt.dead,
+      dead: gone(rt),
       queue: rt.lastQueue,
       contextUsage,
       state: {
         model: s.model || null,
         thinkingLevel: s.thinkingLevel || null,
-        isStreaming: rt.streaming,
+        // pi is authoritative; the local flag is only a fallback when the
+        // state RPC failed, so a missed settle cannot stick "running" on.
+        isStreaming: state.success ? Boolean(s.isStreaming) : rt.streaming,
         sessionId: s.sessionId || rt.id,
       },
       messages: kept,
@@ -1131,7 +1126,7 @@ async function bootstrap(rt, client) {
       home: homedir(),
       instance: INSTANCE,
       theme,
-      dead: rt.dead,
+      dead: gone(rt),
       error: String(e.message || e),
       contextUsage: null,
       state: {},
@@ -1139,9 +1134,10 @@ async function bootstrap(rt, client) {
     });
   }
   client.booting = false;
-  // The replay journal already carries the latest delta of every text stream
-  // and tool it covers. Sending those queued copies as well would append the
-  // same words twice on reconnect.
+  // The replay journal and the boot queue overlap, but replay is not a prefix:
+  // it drops finished streams and merges deltas. Match by exact seq for whole
+  // records, and by stream key for merged deltas and tool partials, so other
+  // events in the overlap window are still delivered.
   const replayed = new Set(events.map((e) => e.seq));
   const covered = new Map();
   for (const e of events) {
@@ -1170,7 +1166,7 @@ async function bootstrap(rt, client) {
 }
 
 function attach(rt, req, res) {
-  if (rt.dead || rt.disposed) return missingSession(res);
+  if (gone(rt)) return missingSession(res);
   res.writeHead(200, {
     "content-type": "text/event-stream",
     "cache-control": "no-cache, no-transform",
@@ -1180,9 +1176,6 @@ function attach(rt, req, res) {
   res.write("retry: 1000\n\n");
   const client = {
     res,
-    // A tab on this machine arrives with 127.0.0.1 as its Host; a phone comes
-    // through tailscale serve and carries the tailnet name.
-    local: /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(String(req.headers.host || "")),
     booting: true,
     closed: false,
     queue: [],
@@ -1319,10 +1312,10 @@ function sameOrigin(req) {
   } catch {
     return false;
   }
-  // Compare against the Host the request reached us on: a local reverse proxy
-  // (tailscale serve) keeps working, cross-site POSTs stay blocked.
+  // Compare against the Host the request reached us on, plus hosts explicitly
+  // allowed for a proxy that rewrites it. Cross-site POSTs stay blocked.
   const forwarded = String(req.headers["x-forwarded-host"] || "").split(",")[0].trim();
-  return [req.headers.host, forwarded].some((h) => h && String(h) === host);
+  return [req.headers.host, forwarded, ...ALLOWED_HOSTS].some((h) => h && String(h) === host);
 }
 
 const ALLOWED_HOSTS = new Set(
@@ -1603,7 +1596,7 @@ async function route(req, res) {
       pid: process.pid,
       cwd: CWD,
       port: actualPort,
-      sessions: [...runtimes.values()].filter((rt) => !rt.disposed && !rt.dead).length,
+      sessions: [...runtimes.values()].filter((rt) => rt.state === "live").length,
     });
   }
 
@@ -1688,7 +1681,7 @@ setInterval(() => {
   if (!IDLE_SECONDS) return;
   const now = Date.now();
   for (const [id, rt] of runtimes) {
-    if (rt.disposed || rt.streaming || rt.compacting || rt.clients.size) continue;
+    if (rt.state !== "live" || rt.streaming || rt.compacting || rt.clients.size) continue;
     if (now - rt.lastUsed < IDLE_SECONDS * 1000) continue;
     // Keep it in the pool until `exited` settles; a URL opened in that window
     // waits for the old pi instead of starting a second writer.

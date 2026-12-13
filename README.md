@@ -28,3 +28,15 @@ pib prints a URL. Open it.
 One URL, one session. The same conversation follows you to another device.
 
 Stop from the terminal, never from the page.
+
+## Another device
+
+pib listens on `127.0.0.1` only. Share it inside your tailnet:
+
+```bash
+tailscale serve --bg --https=443 http://127.0.0.1:4780
+tailscale serve status                                   # https://<machine>.<tailnet>.ts.net
+tailscale serve reset                                    # stop sharing
+```
+
+A `/s/<id>` link opens the same conversation on another device; two devices are two viewers of one pi session. pib has no login: anyone your tailnet ACLs allow can run commands as you. Keep it on `serve`, never `funnel`. Behind a proxy that changes the Host header, set `PIB_ALLOWED_HOSTS` to the hostname you actually use.

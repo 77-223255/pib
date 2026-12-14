@@ -1,5 +1,9 @@
 :root {
   --pad: 22px;
+  /* viewport-fit=cover lets content under a notch; honour both horizontal
+     insets so landscape phones don't hide the status line or composer. */
+  --pad-l: max(var(--pad), env(safe-area-inset-left, 0px));
+  --pad-r: max(var(--pad), env(safe-area-inset-right, 0px));
   /* The theme owns every colour on the page: server.mjs seats the tool hues and
      the syntax palette and writes them into the head, applyTheme() keeps them
      live. What is declared here is only what a page needs if it is served by a
@@ -83,7 +87,7 @@ body {
 .wrap {
   width: 100%;
   margin: 0 auto;
-  padding: 0 var(--pad);
+  padding: 0 var(--pad-r) 0 var(--pad-l);
 }
 
 #log {
@@ -435,6 +439,12 @@ body {
 
 /* ----- queued prompts ----- */
 
+/* Lifecycle notes (dead/retry) come from server state, not the transcript,
+   so a reconnect cannot wipe them. */
+#notes {
+  padding-top: 6px;
+}
+
 #queued {
   padding-bottom: 24px;
 }
@@ -762,7 +772,7 @@ button.tool-h {
   justify-content: space-between;
   gap: 18px;
   width: 100%;
-  padding: 7px var(--pad) 0;
+  padding: 7px var(--pad-r) 0 var(--pad-l);
   font-size: 0.75rem;
   line-height: 1.5;
   /* --faint on this background is 2.5:1; the status line is read all day. */

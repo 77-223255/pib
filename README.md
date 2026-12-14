@@ -25,7 +25,7 @@ pib prints a URL. Open it.
 
 ![opening a tool call](docs/demo.gif)
 
-One URL, one session. The same conversation follows you to another device.
+One URL, one session. The same conversation follows you to another device. Switch sessions or start a new one any time — a run keeps going in the background.
 
 Stop from the terminal, never from the page.
 

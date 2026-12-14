@@ -6,6 +6,7 @@
   const logEl = $("log");
   const transcript = $("transcript");
   const queuedEl = $("queued");
+  const notesEl = $("notes");
   const input = $("input");
   const stopBtn = $("stop");
   const sendBtn = $("send");
@@ -43,6 +44,9 @@
     cwd: "",
     home: "",
     contextUsage: null,
+    // One authoritative per-session snapshot from the server. Local UI bits
+    // (phase, pending, justDelivered) stay local; lifecycle facts do not.
+    state: {},
     pending: [],
     blocks: [],
     images: [],
@@ -52,6 +56,8 @@
   const R = { open: false, loading: false, all: [], scope: "cwd", items: [], index: 0, pendingDelete: null, error: "" };
   const C = { open: false, items: [], index: 0 };
   const P = { open: false, kind: null, all: [], items: [], query: "", index: 0, loading: false, error: "" };
+  // A late fetch must not write into a picker the user already closed/reopened.
+  let pickerGen = 0;
 
   // One window, one session: the URL names it. "/" mints a new one; every
   // other request is scoped to this page's session.
@@ -643,6 +649,7 @@
     if (
       cached &&
       cached.index === index &&
+      cached.id === b.id &&
       cached.open === b.open &&
       cached.name === b.name &&
       cached.args === b.args &&
@@ -658,6 +665,7 @@
     toolHtmlCache.set(b, {
       index,
       html,
+      id: b.id,
       open: b.open,
       name: b.name,
       args: b.args,
@@ -696,7 +704,7 @@
     // that counts while it streams is a bar that flickers.
     const failed = !open && b.isError ? oneLine(cleanOutput(b.output, b.details)).slice(0, 160) : "";
     return (
-      `<div class="tool${state}${open ? " open" : ""}" data-tool="${esc(name)}" data-key="${esc(blockKey(b, index))}">` +
+      `<div class="tool${state}${open ? " open" : ""}" data-tool="${esc(name)}" data-b="${esc(blockKey(b, index))}" data-key="${esc(blockKey(b, index))}">` +
       `<button class="tool-h" type="button" data-i="${index}" aria-expanded="${open}">` +
       `<span class="name">${esc(name)}</span>` +
       (target ? `<span class="args">${esc(target)}</span>` : "") +
@@ -723,7 +731,7 @@
   function thinkHtml(b, index, live) {
     const open = b.open === true;
     return (
-      `<div class="think${live ? " live" : ""}${open ? " open" : ""}" data-key="think:${index}">` +
+      `<div class="think${live ? " live" : ""}${open ? " open" : ""}" data-b="think:${index}" data-key="think:${index}">` +
       `<button class="think-h" type="button" data-i="${index}" aria-expanded="${open}">` +
       `<span class="name">${live ? "thinking…" : "thinking"}</span>` +
       `</button>` +
@@ -732,29 +740,85 @@
     );
   }
 
-  function assistantHtml(msg) {
-    // Which thinking block, if any, is being written right now: the last one,
-    // and only while the model is actually thinking.
+  // Each block owns its DOM node. A streaming delta only touches the block it
+  // changed; every other tool row, image and settled paragraph stays put.
+  function assistantParts(msg) {
     const thinkingAt =
       S.streaming && msg.live && S.phase === "thinking" ? lastIndexOfKind(msg.blocks, "thinking") : -1;
     const blocks = msg.blocks || [];
-    let out = "";
+    const parts = [];
     for (let i = 0; i < blocks.length; i++) {
       const b = blocks[i];
+      if (!b) continue;
       if (b.kind === "text") {
         if (!b.text) continue;
-        out += `<div class="md">${md(b.text, b, msg.live)}</div>`;
+        const key = `t${i}`;
+        parts.push({ key, html: `<div class="md" data-b="${key}">${md(b.text, b, msg.live)}</div>` });
       } else if (b.kind === "thinking") {
         if (!b.text) continue;
-        out += thinkHtml(b, i, i === thinkingAt);
+        parts.push({ key: `think:${i}`, html: thinkHtml(b, i, i === thinkingAt) });
       } else if (b.kind === "tool") {
-        out += cachedToolHtml(b, i);
+        const key = blockKey(b, i);
+        parts.push({ key, html: cachedToolHtml(b, i) });
       }
     }
-    if (!msg.live && msg.error) out += `<div class="note err">${esc(msg.error)}</div>`;
-    else if (!msg.live && msg.stopReason === "length") out += `<div class="note">reply hit the output limit</div>`;
-    return out;
+    if (!msg.live && msg.error) parts.push({ key: "note", html: `<div class="note err" data-b="note">${esc(msg.error)}</div>` });
+    else if (!msg.live && msg.stopReason === "length")
+      parts.push({ key: "note", html: `<div class="note" data-b="note">reply hit the output limit</div>` });
+    return parts;
   }
+
+  // Patch one block at a time. The root element is kept (so a running WAAPI
+  // animation is not cut off); only its attributes and inner HTML are updated.
+  function patchParts(node, parts) {
+    const old = new Map();
+    for (const el of node.children) if (el.dataset.b) old.set(el.dataset.b, el);
+    const keep = new Set();
+    let cursor = node.firstChild;
+    for (const part of parts) {
+      keep.add(part.key);
+      let el = old.get(part.key);
+      if (!el) {
+        const tpl = document.createElement("template");
+        tpl.innerHTML = part.html;
+        el = tpl.content.firstElementChild;
+        node.insertBefore(el, cursor || null);
+        el._html = part.html;
+      } else {
+        if (el !== cursor) node.insertBefore(el, cursor || null);
+        else cursor = cursor.nextSibling;
+        if (el._html !== part.html) {
+          const tpl = document.createElement("template");
+          tpl.innerHTML = part.html;
+          const fresh = tpl.content.firstElementChild;
+          for (const attr of [...fresh.attributes]) {
+            if (attr.name === "style") continue;
+            if (el.getAttribute(attr.name) !== attr.value) el.setAttribute(attr.name, attr.value);
+          }
+          for (const attr of [...el.attributes]) {
+            if (attr.name === "style") {
+              // Overflow/contain belong to a running WAAPI animation and live
+              // only in the DOM; generated markup never sets them.
+              const styleParts = [];
+              if (el.style.overflow) styleParts.push(`overflow: ${el.style.overflow}`);
+              if (el.style.contain) styleParts.push(`contain: ${el.style.contain}`);
+              if (styleParts.length) el.setAttribute("style", styleParts.join("; "));
+              else el.removeAttribute("style");
+              continue;
+            }
+            if (!fresh.hasAttribute(attr.name)) el.removeAttribute(attr.name);
+          }
+          el.innerHTML = fresh.innerHTML;
+          el._html = part.html;
+        }
+      }
+    }
+    for (const el of [...node.children]) if (!keep.has(el.dataset.b)) el.remove();
+  }
+
+  // Code colouring can wait a frame or two: run it when the main thread is
+  // free instead of piling it onto the frame that ends a stream.
+  const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 1));
 
   function highlightIn(node) {
     if (!window.hljs) return;
@@ -831,6 +895,7 @@
   function blockStates(msg) {
     const map = new Map();
     for (const [i, b] of (msg.blocks || []).entries()) {
+      if (!b) continue;
       if (b.kind === "tool") map.set(blockKey(b, i), { running: !!b.running, open: b.open === true });
       else if (b.kind === "thinking") map.set(`think:${i}`, { running: false, open: b.open === true });
     }
@@ -889,14 +954,20 @@
       if (child.matches(HEAD)) continue;
       child.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 120, easing: "ease-out", fill: "forwards" });
     }
-    // Removing the row cancels the animation and fires `oncancel` after
-    // `onfinish`: the paint that drops it must happen once, not twice.
+    // The row is reused by patchParts, so cancel the forwards fill here and
+    // clear the animation-only styles; `oncancel` re-enters finish, and the
+    // `fired` guard keeps the paint to one call.
     let fired = false;
     const finish = () => {
       if (fired) return;
       fired = true;
       if (--folds === 0) logEl.style.overflowAnchor = "";
       done();
+      // The row is reused by patchParts now, so cancel the forwards fill and
+      // drop the animation-only styles here instead of relying on removal.
+      anim.cancel();
+      el.style.overflow = "";
+      el.style.contain = "";
     };
     anim.onfinish = finish;
     anim.oncancel = finish;
@@ -911,6 +982,7 @@
     if (msg._folding) return;
     node._msg = msg;
     let html;
+    let parts = null;
     if (msg.role === "user") {
       html =
         `<div class="user"><div class="txt">` +
@@ -926,7 +998,8 @@
         (msg.images && msg.images.length ? `<div class="msg-imgs">${imagesHtml(msg.images)}</div>` : "") +
         `</div>`;
     } else {
-      html = assistantHtml(msg);
+      parts = assistantParts(msg);
+      html = parts.map((p) => p.html).join("");
     }
     // A running tool emits updates whose only visible effect is a line count
     // that is not on screen while the bar is folded: rebuilding the whole
@@ -946,7 +1019,8 @@
         }
       }
       node._html = html;
-      node.innerHTML = html;
+      if (parts) patchParts(node, parts);
+      else node.innerHTML = html;
       if (after) {
         msg._states = after;
         if (before) {
@@ -990,7 +1064,11 @@
     // Highlighting is not part of the HTML: the last frame of a streaming
     // message can be byte-identical to the finished one, and this is the paint
     // that has to colour it.
-    if (msg.role !== "assistant" || !msg.live) highlightIn(node);
+    if (msg.role !== "assistant" || !msg.live) {
+      idle(() => {
+        if (node.isConnected) highlightIn(node);
+      });
+    }
   }
 
   let frame = 0;
@@ -1158,7 +1236,7 @@
     // Nothing moves on its own: the line grows with the context and stops.
     if (progress.className !== level) progress.className = level;
     const think = S.thinking || "";
-    const running = S.streaming;
+    const running = stateRunning();
 
     const leftHtml = `<span class="status-cwd">${esc(shortenPath(S.cwd, 3))}</span>`;
     if (statusLeft._html !== leftHtml) {
@@ -1181,6 +1259,7 @@
     }
 
     stopBtn.hidden = !running;
+    syncStateNotes();
     const title = S.cwd ? currentFolder(S.cwd) : "~";
     if (document.title !== title) document.title = title;
   }
@@ -1454,7 +1533,7 @@
     // streaming answer until pi delivers it.
     // One entry per prompt in flight: `shown` means its bubble is already in
     // the transcript, `awaiting` means it is still in pi's queue.
-    const isQueued = S.streaming;
+    const isQueued = stateRunning();
     const entry = { text, images: images.map((img) => img.url), shown: !isQueued, awaiting: isQueued };
     S.pending.push(entry);
     const bubble = isQueued ? null : push({ role: "user", text, images: entry.images });
@@ -1565,7 +1644,7 @@
   }
 
   async function stop() {
-    if (!S.streaming) return;
+    if (!stateRunning()) return;
     try {
       const data = await post("/api/stop");
       if (data.aborted === false) {
@@ -1603,11 +1682,53 @@
     }
   }
 
+  function stateRunning() {
+    return !S.state.dead && Boolean(S.state.busy || S.state.retrying);
+  }
+
   function applyState(state) {
     if (!state) return;
-    if (state.model) S.model = state.model;
-    if (state.thinkingLevel) S.thinking = state.thinkingLevel;
+    Object.assign(S.state, state);
+    if (state.model !== undefined) S.model = state.model;
+    if (state.thinkingLevel !== undefined) S.thinking = state.thinkingLevel;
+    if (state.contextUsage !== undefined) S.contextUsage = state.contextUsage;
+    // Local flags follow the authoritative snapshot; they never override it.
+    if (state.isStreaming !== undefined) S.streaming = Boolean(state.isStreaming);
+    else if (state.busy !== undefined) S.streaming = Boolean(state.busy);
     updateStatus();
+  }
+
+  // State-derived notes live outside the transcript so a hello/renderAll
+  // cannot erase them, and clearing the state clears the note automatically.
+  function syncStateNotes() {
+    const notes = [];
+    if (S.state.dead) {
+      const d = S.state.dead;
+      notes.push({
+        key: "dead",
+        tone: "err",
+        text:
+          d.kind === "shutdown" || d.kind === "idle" || d.kind === "deleted"
+            ? `pi stopped (${d.kind})`
+            : d.kind === "spawn_error" && d.error
+              ? `pi could not start — ${d.error}`
+              : `pi exited${d.code != null ? ` (code ${d.code})` : ""} — reopen to retry`,
+      });
+    } else if (S.state.retrying) {
+      const r = S.state.retrying;
+      notes.push({
+        key: "retry",
+        text: `retry ${r.attempt ?? "?"}/${r.maxAttempts ?? "?"} in ${Math.round((r.delayMs || 0) / 1000)}s${r.error ? ` — ${r.error}` : ""}`,
+      });
+    }
+    const html = notes
+      .map((n) => `<div class="note${n.tone ? ` ${n.tone}` : ""}" data-note="${n.key}">${esc(n.text)}</div>`)
+      .join("");
+    if (notesEl._html !== html) {
+      notesEl.innerHTML = html;
+      notesEl._html = html;
+    }
+    notesEl.hidden = notes.length === 0;
   }
 
   async function runLocal(text) {
@@ -1628,6 +1749,7 @@
   async function openPicker(kind) {
     closeSlash();
     if (R.open) return;
+    const gen = ++pickerGen;
     P.open = true;
     P.kind = kind;
     P.all = [];
@@ -1644,6 +1766,7 @@
     renderPicker();
     try {
       const data = await get(kind === "model" ? "/api/models" : "/api/thinking");
+      if (!P.open || P.kind !== kind || gen !== pickerGen) return;
       if (kind === "model") {
         P.all = (data.models || []).map((m) => ({
           provider: m.provider,
@@ -1661,8 +1784,10 @@
       }
       applyPickerFilter(true);
     } catch (err) {
-      P.error = String(err.message || err);
+      if (P.open && P.kind === kind && gen === pickerGen) P.error = String(err.message || err);
+      return;
     }
+    if (!P.open || P.kind !== kind || gen !== pickerGen) return;
     P.loading = false;
     renderPicker();
     if (kind === "model") pickerSearch.focus();
@@ -1933,18 +2058,23 @@
     if (d.instance) S.instance = d.instance;
     S.cwd = d.cwd || "";
     S.home = d.home || "";
-    S.model = d.state?.model || null;
-    S.thinking = d.state?.thinkingLevel || null;
-    S.streaming = Boolean(d.state?.isStreaming);
+    // Older servers only send a boolean dead flag; keep one compatibility
+    // conversion so the lifecycle note still comes from state.
+    if (d.dead && !d.state?.dead) {
+      d.state = {
+        ...(d.state || {}),
+        dead: { kind: d.error ? "spawn_error" : "exited", code: null, error: d.error || null },
+      };
+    }
+    applyState(d.state || {});
+    S.streaming = Boolean(d.state?.isStreaming ?? d.state?.busy);
     S.phase = S.streaming ? "running" : "idle";
-    S.contextUsage = d.contextUsage || null;
     S.pending = [];
     applyTheme(d.theme);
     S.messages = fromPiMessages(d.messages || []);
     for (const m of S.messages) m.live = false;
     if (d.omitted) S.messages.unshift({ role: "note", text: `${d.omitted} earlier messages not shown` });
     if (d.error) S.messages.push({ role: "note", tone: "err", text: d.error });
-    else if (d.dead) S.messages.push({ role: "note", tone: "err", text: "pi is not running — restart pib" });
     renderAll();
     if (d.queue) reconcileQueued([...(d.queue.steering || []), ...(d.queue.followUp || [])]);
     updateStatus();
@@ -2024,7 +2154,13 @@
     }
     const idx = Number.isInteger(e.contentIndex) ? e.contentIndex : 0;
     const kind = e.type.startsWith("text") ? "text" : e.type.startsWith("thinking") ? "thinking" : e.type.startsWith("toolcall") ? "tool" : null;
-    if (!kind) return;
+    // contentIndex can skip a slot or arrive with a type we do not draw. Fill
+    // the gap with an empty block so no hole reaches the renderer.
+    while (msg.blocks.length <= idx) msg.blocks.push({ kind: "text", text: "" });
+    if (!kind) {
+      if (!msg.blocks[idx]) msg.blocks[idx] = { kind: "text", text: "" };
+      return;
+    }
     S.phase = kind === "thinking" ? "thinking" : kind === "text" ? "output" : "running";
 
     let b = msg.blocks[idx];
@@ -2123,13 +2259,17 @@
         // streaming assistant message or the running tool.
         for (const e of rec.events || []) handle(e);
         return;
+      case "state":
+        return applyState(rec.state);
       case "theme":
         return applyTheme(rec.theme);
       case "agent_start":
+        applyState({ busy: true, dead: null });
         S.streaming = true;
         S.phase = "running";
           return updateStatus();
       case "agent_settled": {
+        applyState({ busy: false, retrying: null });
         S.streaming = false;
         S.phase = "idle";
         S.pending = [];
@@ -2161,11 +2301,16 @@
       case "compaction_end":
         return onCompactionEnd(rec);
       case "auto_retry_start":
-        return push({
-          role: "note",
-          text: `retry ${rec.attempt}/${rec.maxAttempts} in ${Math.round((rec.delayMs || 0) / 1000)}s — ${rec.errorMessage || ""}`,
+        return applyState({
+          retrying: {
+            attempt: rec.attempt ?? null,
+            maxAttempts: rec.maxAttempts ?? null,
+            delayMs: rec.delayMs ?? null,
+            error: rec.errorMessage || null,
+          },
         });
       case "auto_retry_end":
+        applyState({ retrying: null });
         if (!rec.success) push({ role: "note", tone: "err", text: `retry failed: ${rec.finalError || ""}` });
         return;
       case "extension_error":
@@ -2173,12 +2318,16 @@
       case "ui_note":
         return push({ role: "note", tone: rec.tone === "err" ? "err" : "", text: rec.text });
       case "thinking_level_changed":
-        S.thinking = rec.level;
-        return updateStatus();
+        return applyState({ thinkingLevel: rec.level });
       case "queue_update":
         reconcileQueued([...(rec.steering || []), ...(rec.followUp || [])]);
         return updateStatus();
       case "dead": {
+        applyState({
+          dead: S.state.dead || { kind: rec.kind || "exited", code: rec.code ?? null, error: rec.error || null },
+          busy: false,
+          retrying: null,
+        });
         S.streaming = false;
         S.phase = "idle";
         S.pending = [];
@@ -2192,11 +2341,7 @@
           schedule(m);
         }
         updateStatus();
-        return push({
-          role: "note",
-          tone: "err",
-          text: `pi exited${rec.code != null ? ` (code ${rec.code})` : ""} — restart pib`,
-        });
+        return;
       }
       default:
         return;
@@ -2404,7 +2549,7 @@
         return;
       }
       // Esc stops a run when no panel is open.
-      if (e.key === "Escape" && S.streaming) {
+      if (e.key === "Escape" && stateRunning()) {
         e.preventDefault();
         stop();
       }

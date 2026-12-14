@@ -2,7 +2,7 @@
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
-import { readFileSync, statSync, truncateSync, watch } from "node:fs";
+import { readFileSync, renameSync, statSync, truncateSync, unlinkSync, watch, writeFileSync } from "node:fs";
 import { open, readFile, readdir, realpath, stat, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -25,7 +25,30 @@ const SESSION_DIR = process.env.PI_CODING_AGENT_SESSION_DIR || path.join(homedir
 // Same log file the CLI opens for the server's stdout/stderr.
 const LOG_FILE = path.join(process.env.XDG_CACHE_HOME || path.join(homedir(), ".cache"), "pib", "pib.log");
 const LOG_LIMIT = 1024 * 1024;
-const INSTANCE = randomUUID();
+const CACHE_DIR = path.dirname(LOG_FILE);
+const LEASE_FILE = path.join(CACHE_DIR, "server.json");
+// One identity, supplied by the CLI so it can address us before we exist.
+const INSTANCE = opt("--token", randomUUID());
+
+// The server owns its lease: it publishes it, marks it stopping, and removes
+// it only if it is still ours. The CLI never writes or deletes this file.
+function writeLease(state) {
+  try {
+    const tmp = LEASE_FILE + ".tmp";
+    writeFileSync(
+      tmp,
+      JSON.stringify({ instance: INSTANCE, pid: process.pid, cwd: CWD, port: actualPort, url: `http://${HOST}:${actualPort}`, state }),
+    );
+    renameSync(tmp, LEASE_FILE);
+  } catch {}
+}
+
+function clearLease() {
+  try {
+    const lease = JSON.parse(readFileSync(LEASE_FILE, "utf8"));
+    if (lease.instance === INSTANCE) unlinkSync(LEASE_FILE);
+  } catch {}
+}
 
 const GLYPH_TERMINAL =
   "M17 665Q0 682 0.0 706.0Q0 730 17.0 747.0Q34 764 58.0 764.0Q82 764 99 747L445 400Q462 384 462.0 360.0Q462 336 445 319L99 -27Q82 -44 58.0 -44.0Q34 -44 17.0 -27.0Q0 -10 0.0 14.0Q0 38 17 54L322 360ZM462 71H981Q1006 70 1022.0 54.0Q1038 38 1038.0 14.0Q1038 -10 1022.0 -27.0Q1006 -44 981 -44H462Q438 -44 421.0 -27.0Q404 -10 404.0 14.0Q404 38 421.0 54.0Q438 70 462 71Z";
@@ -365,6 +388,8 @@ function makeRuntime({ id = null, file = null, cwd = CWD } = {}) {
     streaming: false,
     compacting: false,
     lastQueue: { steering: [], followUp: [] },
+    closeReason: null,
+    snapshot: { model: null, thinkingLevel: null, retrying: null, dead: null, contextUsage: null },
     replay: [],
     stdoutBuf: "",
     lastUsed: Date.now(),
@@ -452,14 +477,27 @@ function startRuntime(rt) {
 function finishRuntime(rt, result) {
   if (rt.state === "ended") return;
   rt.state = "ended";
+  rt.snapshot.dead = {
+    kind: rt.closeReason || (result.error ? "spawn_error" : "exited"),
+    code: result.code ?? null,
+    error: result.error || null,
+  };
+  rt.snapshot.retrying = null;
+  publishState(rt);
   for (const [, p] of rt.pending) p.reject(new Error(result.error || "pi process exited"));
   rt.pending = new Map();
   if (rt.contextTimer) {
     clearTimeout(rt.contextTimer);
     rt.contextTimer = null;
   }
+  // Through broadcast so a viewer still booting gets it after hello.
+  broadcast(rt, {
+    type: "dead",
+    kind: rt.snapshot.dead?.kind || "exited",
+    code: result.code ?? null,
+    error: result.error,
+  });
   for (const c of rt.clients) {
-    c.send({ type: "dead", code: result.code ?? null, error: result.error });
     c.closed = true;
     try {
       c.res.end();
@@ -502,7 +540,10 @@ async function refreshContext(rt) {
   try {
     const stats = await rpc(rt, { type: "get_session_stats" }, 20000);
     if (!stats.success || gone(rt)) return;
-    broadcast(rt, { type: "context", contextUsage: stats.data?.contextUsage || null });
+    rt.snapshot.contextUsage = stats.data?.contextUsage || null;
+    // Old cached pages still listen for `context`; keep one release of both.
+    broadcast(rt, { type: "context", contextUsage: rt.snapshot.contextUsage });
+    publishState(rt);
   } catch {}
 }
 
@@ -556,9 +597,30 @@ function onRecord(rt, rec) {
   if (rec.type === "compaction_start") rt.compacting = true;
   if (rec.type === "compaction_end") rt.compacting = false;
   if (rec.type === "queue_update") rt.lastQueue = { steering: rec.steering || [], followUp: rec.followUp || [] };
+  if (rec.type === "auto_retry_start") {
+    rt.snapshot.retrying = {
+      attempt: rec.attempt ?? null,
+      maxAttempts: rec.maxAttempts ?? null,
+      delayMs: rec.delayMs ?? null,
+      error: rec.errorMessage || null,
+    };
+  }
+  if (rec.type === "auto_retry_end") rt.snapshot.retrying = null;
+  if (rec.type === "thinking_level_changed" && rec.level) rt.snapshot.thinkingLevel = rec.level;
   rec.seq = ++rt.eventSeq;
   trackReplay(rt, rec);
   broadcast(rt, rec);
+  if (
+    rec.type === "agent_start" ||
+    rec.type === "agent_settled" ||
+    rec.type === "compaction_start" ||
+    rec.type === "compaction_end" ||
+    rec.type === "auto_retry_start" ||
+    rec.type === "auto_retry_end" ||
+    rec.type === "thinking_level_changed"
+  ) {
+    publishState(rt);
+  }
   if (rec.type === "turn_end" || rec.type === "agent_settled") queueContext(rt);
 }
 
@@ -732,7 +794,8 @@ async function getRuntime(id) {
 // Graceful close with escalation: stdin EOF, SIGTERM, SIGKILL. One entry
 // point for idle close and shutdown; `hold` keeps the timers referenced so
 // Node stays alive long enough for the escalation.
-function disposeRuntime(rt, { hold = false } = {}) {
+function disposeRuntime(rt, { hold = false, reason = null } = {}) {
+  if (reason) rt.closeReason = reason;
   if (rt.state !== "live") {
     // Shutdown may arrive after an idle close: re-reference the timers.
     if (hold) for (const t of rt._exitTimers || []) t.ref?.();
@@ -888,6 +951,7 @@ async function handleDeleteSession(req, res) {
         if (rt.state !== "closing") return json(res, 409, { ok: false, error: "cannot delete an open session" });
         // A closing runtime may still be writing its last entries. Delete only
         // after pi is really gone, so the file cannot come back to life.
+        rt.closeReason = "deleted";
         await rt.exited;
       }
     }
@@ -901,13 +965,37 @@ async function handleDeleteSession(req, res) {
   }
 }
 
-async function stateForClient(rt) {
+// pi has no model_changed event and no retry in get_state, so the server
+// caches what it observes and broadcasts one snapshot to every viewer.
+async function sampleState(rt) {
   const st = await rpc(rt, { type: "get_state" });
-  if (!st.success || !st.data) return null;
+  if (st.success && st.data) {
+    rt.snapshot.model = st.data.model || null;
+    rt.snapshot.thinkingLevel = st.data.thinkingLevel || null;
+    // pi is authoritative: a missed settle must not leave us showing "busy"
+    // forever, and this is also what a new viewer is told in hello.
+    if (typeof st.data.isStreaming === "boolean") rt.streaming = st.data.isStreaming;
+    if (typeof st.data.isCompacting === "boolean") rt.compacting = st.data.isCompacting;
+  }
+  return st;
+}
+
+function stateForClient(rt) {
   return {
-    model: st.data.model || null,
-    thinkingLevel: st.data.thinkingLevel || null,
+    // legacy fields stay for one release so an old cached page keeps working
+    model: rt.snapshot.model,
+    thinkingLevel: rt.snapshot.thinkingLevel,
+    isStreaming: rt.streaming,
+    busy: rt.streaming || rt.compacting || Boolean(rt.snapshot.retrying),
+    retrying: rt.snapshot.retrying,
+    dead: rt.snapshot.dead,
+    queue: rt.lastQueue,
+    contextUsage: rt.snapshot.contextUsage,
   };
+}
+
+function publishState(rt) {
+  broadcast(rt, { type: "state", state: stateForClient(rt) });
 }
 
 // ---------------------------------------------------------------- local commands
@@ -934,7 +1022,7 @@ async function handleCommand(rt, req, res) {
         d.tokensBefore != null && d.estimatedTokensAfter != null
           ? `: ${fmtCount(d.tokensBefore)} → ~${fmtCount(d.estimatedTokensAfter)} tokens`
           : "";
-      return json(res, 200, { ok: true, note: `compacted${range}`, state: await stateForClient(rt) });
+      return json(res, 200, { ok: true, note: `compacted${range}`, state: stateForClient(rt) });
     }
 
     if (name === "thinking") {
@@ -948,6 +1036,8 @@ async function handleCommand(rt, req, res) {
       if (!levels.includes(rest)) throw new Error(`unknown level: ${rest} (${levels.join(", ")})`);
       const r = await rpc(rt, { type: "set_thinking_level", level: rest });
       if (!r.success) throw new Error(r.error || "failed");
+      rt.snapshot.thinkingLevel = rest;
+      publishState(rt);
       return json(res, 200, {
         ok: true,
         note: `thinking: ${rest}`,
@@ -980,6 +1070,9 @@ async function handleCommand(rt, req, res) {
       }
       const r = await rpc(rt, { type: "set_model", provider, modelId });
       if (!r.success) throw new Error(r.error || "failed");
+      // A model switch can clamp the thinking level; only pi knows the result.
+      await sampleState(rt);
+      publishState(rt);
       refreshContext(rt);
       return json(res, 200, {
         ok: true,
@@ -1039,13 +1132,19 @@ async function handleStop(rt, req, res) {
       cleared = [...(q.data.steering || []), ...(q.data.followUp || [])];
     }
   } catch {}
+  let aborted = false;
+  let error = null;
   try {
-    const result = await rpc(rt, { type: "abort" }, 10000);
-    return json(res, 200, { ok: true, aborted: result.success, cleared });
+    aborted = Boolean((await rpc(rt, { type: "abort" }, 10000)).success);
   } catch (e) {
-    // The queue is already cleared: return the texts even if abort failed.
-    return json(res, 200, { ok: true, aborted: false, cleared, error: String(e.message || e) });
+    error = String(e.message || e);
   }
+  // Publish what pi actually reports, not an optimistic idle snapshot.
+  await sampleState(rt).catch(() => {});
+  if (aborted) rt.snapshot.retrying = null;
+  publishState(rt);
+  // The queue is already cleared: return the texts even if abort failed.
+  return json(res, 200, { ok: true, aborted, cleared, error });
 }
 
 // ---------------------------------------------------------------- hello and viewer
@@ -1068,7 +1167,7 @@ async function bootstrap(rt, client) {
   let events = [];
   let epoch = rt.eventSeq;
   try {
-    const state = await rpc(rt, { type: "get_state" });
+    const state = await sampleState(rt);
     const s = state.success ? state.data : {};
     if (s.sessionFile) rt.file = s.sessionFile;
     let sessionDir = rt.cwd;
@@ -1084,6 +1183,7 @@ async function bootstrap(rt, client) {
       rpc(rt, { type: "get_messages" }),
     ]);
     const contextUsage = stats?.success ? stats.data?.contextUsage || null : null;
+    rt.snapshot.contextUsage = contextUsage;
     // Everything pi has said up to here is in the hello. Records after this
     // point are not, and are flushed from the queue below; nothing may await
     // between here and the hello.
@@ -1105,13 +1205,7 @@ async function bootstrap(rt, client) {
       dead: gone(rt),
       queue: rt.lastQueue,
       contextUsage,
-      state: {
-        model: s.model || null,
-        thinkingLevel: s.thinkingLevel || null,
-        // pi is authoritative; the local flag is only a fallback when the
-        // state RPC failed, so a missed settle cannot stick "running" on.
-        isStreaming: state.success ? Boolean(s.isStreaming) : rt.streaming,
-      },
+      state: stateForClient(rt),
       messages: kept,
       omitted,
     });
@@ -1551,7 +1645,6 @@ function readBody(req) {
 // ---------------------------------------------------------------- HTTP
 
 async function route(req, res) {
-  if (shuttingDown) return json(res, 503, { ok: false, error: "shutting down" });
   const url = parseUrl(req.url);
   if (!url) return json(res, 400, { ok: false, error: "bad request url" });
   if (!hostAllowed(req)) return json(res, 403, { ok: false, error: "host not allowed" });
@@ -1564,6 +1657,11 @@ async function route(req, res) {
     pathname = decodeURIComponent(url.pathname);
   } catch {
     return json(res, 400, { ok: false, error: "bad path" });
+  }
+  // Health and shutdown stay reachable while draining so the CLI can watch
+  // the lease it owns instead of guessing from pid liveness.
+  if (shuttingDown && pathname !== "/api/health" && pathname !== "/api/shutdown") {
+    return json(res, 503, { ok: false, error: "shutting down" });
   }
 
   // One URL per session; the shell is the same at every one of them, and it
@@ -1590,12 +1688,23 @@ async function route(req, res) {
 
   if (req.method === "GET" && pathname === "/api/health") {
     return json(res, 200, {
-      ok: true,
+      ok: !shuttingDown,
+      shuttingDown,
+      instance: INSTANCE,
       pid: process.pid,
       cwd: CWD,
       port: actualPort,
       sessions: [...runtimes.values()].filter((rt) => rt.state === "live").length,
     });
+  }
+
+  if (req.method === "POST" && pathname === "/api/shutdown") {
+    const body = await readJson(req, res);
+    if (!body) return;
+    if (body.token !== INSTANCE) return json(res, 403, { ok: false, error: "bad token" });
+    json(res, 200, { ok: true });
+    setTimeout(() => shutdown(0), 10);
+    return;
   }
 
   if (pathname === "/api/sessions") {
@@ -1684,6 +1793,7 @@ setInterval(() => {
     // Keep it in the pool until `exited` settles; a URL opened in that window
     // waits for the old pi instead of starting a second writer.
     console.log(`pib: closing idle session ${id}`);
+    rt.closeReason = "idle";
     disposeRuntime(rt);
   }
 }, 5000).unref();
@@ -1694,16 +1804,39 @@ let shuttingDown = false;
 async function shutdown(code = 0) {
   if (shuttingDown) return;
   shuttingDown = true;
-  server.close();
+  writeLease("stopping");
+  // A wedged pi must not hold the CLI forever; the lease still names us.
+  const deadline = setTimeout(() => {
+    for (const rt of runtimes.values()) {
+      try {
+        rt.pi.kill("SIGKILL");
+      } catch {}
+    }
+    clearLease();
+    process.exit(code);
+  }, 30000);
+  deadline.unref?.();
+  // Keep listening while pi drains: the CLI reads health to know we are
+  // still alive, and closes the listener only after the children are gone.
   const all = [...runtimes.values()];
-  for (const rt of all) disposeRuntime(rt, { hold: true });
+  for (const rt of all) disposeRuntime(rt, { hold: true, reason: "shutdown" });
   await Promise.all(all.map((rt) => rt.exited));
+  clearTimeout(deadline);
+  clearLease();
+  server.close();
   process.exit(code);
 }
 
-process.on("SIGTERM", () => shutdown(0));
-process.on("SIGINT", () => shutdown(0));
-process.on("SIGHUP", () => shutdown(0));
+const bye = (code) => () => {
+  if (shuttingDown) {
+    clearLease();
+    process.exit(code);
+  }
+  shutdown(code);
+};
+process.on("SIGTERM", bye(0));
+process.on("SIGINT", bye(0));
+process.on("SIGHUP", bye(0));
 
 // Log and keep serving: a stray rejection must not leave pi running without us.
 process.on("unhandledRejection", (err) => {
@@ -1727,5 +1860,6 @@ try {
 
 server.listen(actualPort, HOST, () => {
   actualPort = server.address().port;
+  writeLease("live");
   console.log(`pib: http://${HOST}:${actualPort}  (${CWD})`);
 });

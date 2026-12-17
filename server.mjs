@@ -8,6 +8,13 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+const MIN_NODE = [26, 15, 1];
+const node = process.versions.node.split(".").map(Number);
+if (node[0] < MIN_NODE[0] || (node[0] === MIN_NODE[0] && (node[1] < MIN_NODE[1] || (node[1] === MIN_NODE[1] && node[2] < MIN_NODE[2])))) {
+  console.error(`pib: Node ${MIN_NODE.join(".")}+ is required (running ${process.versions.node})`);
+  process.exit(1);
+}
+
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(ROOT, "public");
 

@@ -10,7 +10,7 @@ Markdown, LaTeX, tools, images. No sidebar, no settings, no extra panels.
 
 ## Run
 
-Node 22.19+ and an authenticated pi:
+Node 26.15.1+ and an authenticated pi:
 
 ```bash
 npm link

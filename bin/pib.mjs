@@ -1,12 +1,16 @@
 #!/usr/bin/env node
-// pib — start the pib web page, stop it, or reload it. That is the whole CLI.
-import { spawn } from "node:child_process";
+// pib — start the pib web page, stop it, reload it, inspect its state, run
+// diagnostics, check layered config and rebuild the derived session index.
+import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { defaultCacheDir, formatConfig, loadConfig } from "../src/config.mjs";
+import { pathsFor, readLease } from "../src/lease.mjs";
+import { createSessionStore, rebuildIndex, sessionDirOf } from "../src/session-store.mjs";
 
 const MIN_NODE = [26, 15, 1];
 const node = process.versions.node.split(".").map(Number);
@@ -17,33 +21,55 @@ if (node[0] < MIN_NODE[0] || (node[0] === MIN_NODE[0] && (node[1] < MIN_NODE[1] 
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const SERVER = path.join(ROOT, "server.mjs");
-
-const CACHE = path.join(process.env.XDG_CACHE_HOME || path.join(homedir(), ".cache"), "pib");
-const RECORD = path.join(CACHE, "server.json");
-const LOCK = path.join(CACHE, "lock");
-const LOCK_TOUCH = path.join(LOCK, "touch");
+const SUPERVISOR = path.join(ROOT, "src", "supervisor.mjs");
+const env = process.env;
+const argvAll = process.argv.slice(2);
+const command = argvAll[0] || "open";
+const cfg = loadConfig({ argv: argvAll, env });
+const CACHE = defaultCacheDir(env);
+const paths = pathsFor(env);
+const RECORD = paths.leaseFile;
+const LOCK = paths.lockDir;
+const LOCK_TOUCH = paths.lockTouch;
 const LOCK_STALE = 5 * 60 * 1000;
-const LOG = path.join(CACHE, "pib.log");
-const BASE_PORT = Number(process.env.PIB_PORT || 4780);
-const command = process.argv[2] || "open";
+const LOG = paths.logFile;
+const INDEX = paths.indexFile;
+const BASE_PORT = cfg.values.port;
+const JSON_OUT = argvAll.includes("--json");
 
-if (command === "stop") {
-  process.exit((await stop()) ? 0 : 1);
+if (cfg.problems.length) for (const problem of cfg.problems) console.error(`pib: config: ${problem}`);
+
+function usage() {
+  console.error(`usage: pib [open|start]    open the pib page (starts it if needed)
+       pib stop             stop the running pib and wait for it to finish
+       pib reload           stop gracefully, then open a new pib
+       pib status [--json]  running state, lease and health as JSON or lines
+       pib doctor [--json]  dependencies, config, lease, server and session index
+       pib config [check] [--json]  show layered config values and sources
+       pib index rebuild    rebuild the derived SQLite session index from JSONL`);
 }
-
+if (command === "--help" || command === "-h" || command === "help") {
+  usage();
+  process.exit(0);
+}
+if (command === "stop") process.exit((await stop()) ? 0 : 1);
 if (command === "reload") {
   if (!(await stop())) process.exit(1);
   if (!(await open())) process.exit(1);
   process.exit(0);
 }
-
-if (command !== "open" && command !== "start") {
-  console.error("usage: pib         open the pib page (starts it if needed)");
-  console.error("       pib stop    stop the running pib and wait for it to finish");
-  console.error("       pib reload  stop gracefully, then open a new pib");
+if (command === "status") process.exit(await status());
+if (command === "doctor") process.exit(await doctor());
+if (command === "config") process.exit(config());
+if (command === "index" && argvAll[1] === "rebuild") process.exit(await indexRebuild());
+if (command === "index") {
+  console.error("usage: pib index rebuild");
   process.exit(2);
 }
-
+if (command !== "open" && command !== "start") {
+  usage();
+  process.exit(2);
+}
 if (!(await open())) process.exit(1);
 
 // ------------------------------------------------------------------ open
@@ -52,8 +78,8 @@ async function open() {
   return withLock(async () => {
     const root = path.parse(process.cwd()).root;
     const cwd = process.cwd() === root ? homedir() : process.cwd();
-    for (let attempt = 0; attempt < 3; attempt++) {
-      const lease = readLease();
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const lease = readLease(RECORD);
       if (!lease) return start(cwd);
       const live = await probe(lease);
       if (live && !live.shuttingDown) {
@@ -84,8 +110,37 @@ async function open() {
         }
         continue;
       }
+      // The supervisor may be in its backoff window between a crashed server
+      // and its restart. Wait for it rather than starting a competing writer.
+      if (lease.supervisor && pidAlive(lease.supervisor)) {
+        console.error("pib: server is restarting (supervisor alive); waiting...");
+        const deadline = Date.now() + 20000;
+        let recovered = null;
+        while (Date.now() < deadline) {
+          const current = readLease(RECORD);
+          if (!current || current.instance !== lease.instance) break;
+          const h = await healthBody(lease.port);
+          if (h && h.instance === lease.instance && !h.shuttingDown) {
+            recovered = h;
+            break;
+          }
+          await sleep(300);
+        }
+        if (recovered) continue;
+        if (readLease(RECORD)?.instance === lease.instance) {
+          console.error(`pib: supervisor ${lease.supervisor} is alive but the server did not answer; try again`);
+          return false;
+        }
+        continue;
+      }
       // Refused or mismatched health means the record no longer describes a
-      // server we can use; clear it only while it still names that instance.
+      // server we can use. If the recorded server pid is still alive, keep the
+      // lease: it may be slow or wedged, and starting a second writer on the
+      // same sessions is worse than asking the person to check it.
+      if (lease.pid && pidAlive(lease.pid)) {
+        console.error(`pib: server pid ${lease.pid} is alive but not answering health; lease kept at ${RECORD}`);
+        return false;
+      }
       clearLease(lease);
       return start(cwd);
     }
@@ -105,11 +160,11 @@ async function start(cwd) {
   }
   mkdirSync(CACHE, { recursive: true });
   const fd = openSync(LOG, "a");
-  const child = spawn(process.execPath, [SERVER, "--cwd", cwd, "--port", String(port), "--token", token], {
+  const child = spawn(process.execPath, [SUPERVISOR, "--cwd", cwd, "--port", String(port), "--token", token], {
     cwd,
     detached: true,
     stdio: ["ignore", fd, fd],
-    env: process.env,
+    env: env,
   });
   child.unref();
 
@@ -138,7 +193,7 @@ async function start(cwd) {
 async function stop() {
   const started = Date.now();
   return withLock(async () => {
-    const lease = readLease();
+    const lease = readLease(RECORD);
     if (!lease) {
       console.log("pib: not running");
       return true;
@@ -150,8 +205,33 @@ async function stop() {
           console.error(`pib: ${lease.instance} did not stop; record kept at ${RECORD}`);
           return false;
         }
+        if (readLease(RECORD)) {
+          console.error("pib: another server started while stopping; stop did not finish cleanly");
+          return false;
+        }
         console.log(`pib: stop successfully in ${formatDuration(Date.now() - started)}`);
         return true;
+      }
+      if (lease.supervisor && pidAlive(lease.supervisor)) {
+        // The server is in a restart window: ask the supervisor to stop and
+        // wait for it to finish. Never delete a live instance's lease on timeout.
+        try {
+          process.kill(lease.supervisor, "SIGTERM");
+        } catch {}
+        if (await waitForLeaseChange(lease, "pib: stopping...", 30000)) {
+          if (readLease(RECORD)) {
+            console.error("pib: another server started while stopping; stop did not finish cleanly");
+            return false;
+          }
+          console.log(`pib: stop successfully in ${formatDuration(Date.now() - started)}`);
+          return true;
+        }
+        console.error(`pib: supervisor ${lease.supervisor} did not stop; record kept at ${RECORD}`);
+        return false;
+      }
+      if (lease.pid && pidAlive(lease.pid)) {
+        console.error(`pib: server pid ${lease.pid} is unresponsive; record kept at ${RECORD}`);
+        return false;
       }
       clearLease(lease);
       console.log("pib: not running");
@@ -160,7 +240,7 @@ async function stop() {
     // No signals: ask the server to shut down and let it finish its pi children.
     if (!(await requestShutdown(lease.port, lease.instance)) && !live.shuttingDown) {
       // It may have left between the health check and the request.
-      const current = readLease();
+      const current = readLease(RECORD);
       if (current && current.instance === lease.instance) {
         console.error(`pib: could not stop ${lease.instance}; record kept at ${RECORD}`);
         return false;
@@ -171,8 +251,182 @@ async function stop() {
       console.error(`pib: ${lease.instance} did not stop; record kept at ${RECORD}`);
       return false;
     }
+    if (readLease(RECORD)) {
+      console.error("pib: another server started while stopping; stop did not finish cleanly");
+      return false;
+    }
     console.log(`pib: stop successfully in ${formatDuration(Date.now() - started)}`);
     return true;
+  });
+}
+
+// ------------------------------------------------------------------ status / doctor / config / index
+
+async function status() {
+  const lease = readLease(RECORD);
+  const health = lease ? await probe(lease) : null;
+  let state = "stopped";
+  if (lease) {
+    if (health) state = health.shuttingDown ? "stopping" : "running";
+    else if (lease.state === "stopping") state = "stopping";
+    else if (lease.supervisor && pidAlive(lease.supervisor)) state = "restarting";
+    else state = "unresponsive";
+  }
+  const out = {
+    v: 1,
+    state,
+    running: state === "running",
+    lease: lease || null,
+    health: health || null,
+    paths: { lease: RECORD, log: LOG, index: INDEX, cache: CACHE },
+  };
+  if (JSON_OUT) {
+    console.log(JSON.stringify(out, null, 2));
+    return 0;
+  }
+  console.log(`state    ${state}`);
+  if (lease) {
+    console.log(`url      ${lease.url || `http://127.0.0.1:${lease.port}`}`);
+    console.log(`cwd      ${lease.cwd || ""}`);
+    console.log(`pid      ${lease.pid ?? "?"}${lease.supervisor ? `  (supervisor ${lease.supervisor})` : ""}`);
+  }
+  if (health) {
+    console.log(`sessions ${health.sessions ?? 0} live  (${health.runtimes?.clients ?? 0} viewers)`);
+    console.log(`index    ${health.index?.count ?? "?"} rows  ${health.index?.path || ""}`);
+    console.log(`uptime   ${formatDuration(health.uptimeMs || 0)}`);
+    if (health.eventLoop?.stalls) console.log(`stalls   ${health.eventLoop.stalls} (max ${health.eventLoop.maxMs}ms)`);
+  }
+  console.log(`log      ${LOG}`);
+  return 0;
+}
+
+async function doctor() {
+  const checks = [];
+  const problems = [];
+  const ok = (name, detail = "") => checks.push({ name, ok: true, detail });
+  const bad = (name, detail = "") => {
+    checks.push({ name, ok: false, detail });
+    problems.push(`${name}${detail ? `: ${detail}` : ""}`);
+  };
+
+  // Node
+  ok("node", process.versions.node);
+
+  // Config
+  if (cfg.problems.length) for (const p of cfg.problems) bad("config", p);
+  else ok("config", `${cfg.configPath}${cfg.configFound ? "" : " (absent, defaults)"}`);
+
+  // Cache directory
+  try {
+    mkdirSync(CACHE, { recursive: true });
+    const st = statSync(CACHE);
+    if (!st.isDirectory()) throw new Error("not a directory");
+    ok("cache", CACHE);
+  } catch (e) {
+    bad("cache", `${CACHE}: ${String(e.message || e)}`);
+  }
+
+  // pi binary
+  try {
+    const res = spawnSync(cfg.values.pi, ["--version"], { encoding: "utf8", timeout: 4000 });
+    if (res.error) bad("pi", `${cfg.values.pi}: ${String(res.error.message || res.error)}`);
+    else if (res.status !== 0) bad("pi", `${cfg.values.pi} --version exited ${res.status}`);
+    else ok("pi", `${cfg.values.pi} ${String(res.stdout || "").trim().split("\n")[0] || ""}`.trim());
+  } catch (e) {
+    bad("pi", `${cfg.values.pi}: ${String(e.message || e)}`);
+  }
+
+  // Lease / server state first: if a live server owns the index, read its
+  // health instead of opening/mutating the live SQLite file from the CLI.
+  const lease = readLease(RECORD);
+  let liveHealth = null;
+  if (!lease) {
+    ok("server", "not running");
+  } else {
+    const health = await probe(lease);
+    if (health && !health.shuttingDown) {
+      liveHealth = health;
+      ok("server", `${lease.url} pid ${health.pid}${health.supervisor ? ` supervisor ${health.supervisor}` : ""}`);
+      if (health.v !== undefined) ok("protocol", `v${health.v}`);
+    } else if (health && health.shuttingDown) {
+      ok("server", "shutting down");
+    } else if (lease.supervisor && pidAlive(lease.supervisor)) {
+      ok("server", `restarting (supervisor ${lease.supervisor})`);
+    } else if (lease.state === "stopping") {
+      bad("server", "stopping lease left behind");
+    } else {
+      bad("server", `lease at ${RECORD} is stale or unresponsive (pid ${lease.pid ?? "?"})`);
+    }
+  }
+
+  // Session index + session dir
+  try {
+    if (liveHealth && liveHealth.index) {
+      const stats = liveHealth.index;
+      ok("index", `${stats.path} v${stats.version} ${stats.count} rows${stats.fallback ? " (memory fallback)" : ""} (live health)`);
+      ok("sessions", `${liveHealth.sessions ?? 0} live from ${sessionDirOf(env)}`);
+    } else {
+      const store = createSessionStore({ sessionDir: sessionDirOf(env), dbPath: INDEX, log: () => {} });
+      try {
+        const rows = await store.list({ limit: 1000 });
+        const stats = store.stats();
+        ok("index", `${stats.path} v${stats.version} ${stats.count} rows${stats.fallback ? " (memory fallback)" : ""}`);
+        ok("sessions", `${rows.length} indexed from ${sessionDirOf(env)}`);
+      } finally {
+        store.close();
+      }
+    }
+  } catch (e) {
+    bad("index", String(e.message || e));
+  }
+
+  // Lock directory
+  try {
+    const mtime = statSync(LOCK_TOUCH).mtimeMs;
+    if (Date.now() - mtime > LOCK_STALE) bad("lock", `stale CLI lock at ${LOCK}`);
+    else ok("lock", "held by a running pib command");
+  } catch {
+    ok("lock", "none");
+  }
+
+  // Log
+  try {
+    const st = statSync(LOG);
+    ok("log", `${LOG} (${st.size} bytes)`);
+  } catch {
+    ok("log", `${LOG} (not created yet)`);
+  }
+
+  if (JSON_OUT) {
+    console.log(JSON.stringify({ v: 1, ok: problems.length === 0, problems, checks }, null, 2));
+  } else {
+    for (const c of checks) console.log(`${c.ok ? "ok  " : "FAIL"} ${c.name.padEnd(8)} ${c.detail}`);
+    if (problems.length) console.log(`\n${problems.length} problem(s)`);
+  }
+  return problems.length ? 1 : 0;
+}
+
+function config() {
+  if (JSON_OUT) {
+    console.log(
+      JSON.stringify(
+        { v: 1, configPath: cfg.configPath, configFound: cfg.configFound, values: cfg.values, sources: cfg.sources, problems: cfg.problems },
+        null,
+        2,
+      ),
+    );
+  } else {
+    console.log(formatConfig(cfg));
+  }
+  return cfg.problems.length ? 1 : 0;
+}
+
+async function indexRebuild() {
+  return withLock(async () => {
+    const stats = await rebuildIndex({ sessionDir: sessionDirOf(env), dbPath: INDEX });
+    if (JSON_OUT) console.log(JSON.stringify({ v: 1, ...stats }, null, 2));
+    else console.log(`pib: session index rebuilt: ${stats.count} rows (${stats.path})`);
+    return 0;
   });
 }
 
@@ -237,28 +491,29 @@ function lockMtime() {
   }
 }
 
-function readLease() {
-  try {
-    return JSON.parse(readFileSync(RECORD, "utf8"));
-  } catch {
-    return null;
-  }
-}
-
 // The server owns its record; clear it only while it still names the instance
 // we inspected, so a replacement started in the meantime is never lost.
 function clearLease(lease) {
   try {
-    const current = readLease();
+    const current = readLease(RECORD);
     if (current && current.instance === lease.instance) rmSync(RECORD, { force: true });
   } catch {}
+}
+
+function pidAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e.code === "EPERM";
+  }
 }
 
 async function waitForLeaseChange(lease, label, timeoutMs) {
   console.log(label);
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    const current = readLease();
+    const current = readLease(RECORD);
     if (!current || current.instance !== lease.instance) return true;
     await sleep(120);
   }
@@ -267,7 +522,7 @@ async function waitForLeaseChange(lease, label, timeoutMs) {
 
 async function mint(port, cwd) {
   try {
-    const res = await fetch(`http://127.0.0.1:${port}/api/sessions`, {
+    const res = await fetch(`http://127.0.0.1:${port}/api/v1/sessions`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ cwd }),
@@ -283,7 +538,7 @@ async function mint(port, cwd) {
 
 async function healthBody(port) {
   try {
-    const res = await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(800) });
+    const res = await fetch(`http://127.0.0.1:${port}/api/v1/health`, { signal: AbortSignal.timeout(800) });
     if (!res.ok) return null;
     const body = await res.json();
     return body && typeof body === "object" ? body : null;
@@ -306,7 +561,7 @@ async function probe(lease) {
 
 async function requestShutdown(port, token) {
   try {
-    const res = await fetch(`http://127.0.0.1:${port}/api/shutdown`, {
+    const res = await fetch(`http://127.0.0.1:${port}/api/v1/shutdown`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ token }),

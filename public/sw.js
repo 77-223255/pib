@@ -3,11 +3,13 @@
 // responses are not cached: one page per session URL would accumulate. Only
 // the shell is cached: versioned assets are already immutable in the browser's
 // HTTP cache, so caching them here would grow the store on every deploy.
-const CACHE = "pib-shell-3";
+const CACHE = "pib-shell-4";
 const SHELL = [
   "/",
   "/style.css",
   "/app.js",
+  "/core.js",
+  "/store.js",
   "/manifest.webmanifest",
   "/favicon.svg",
   "/vendor/marked.js",

@@ -1,6 +1,24 @@
 // pib client: render the RPC event stream like a terminal, plus KaTeX.
-(() => {
-  "use strict";
+import {
+  esc,
+  textOf,
+  imagesOf,
+  imagesHtml,
+  outText,
+  cleanOutput,
+  oneLine,
+  blocksFrom,
+  fromPiMessages,
+  collectResults,
+} from "/core.js";
+import {
+  PROTOCOL_VERSION,
+  hold,
+  createStore,
+  reduceSessionState,
+  sessionNotes,
+  connectionNote,
+} from "/store.js";
 
   const $ = (id) => document.getElementById(id);
   const logEl = $("log");
@@ -35,6 +53,11 @@
   const resumeList = $("resume-list");
   const resumeMsg = $("resume-msg");
 
+  const appStore = createStore({
+    connection: hold.loading(),
+    hello: hold.loading(),
+  });
+
   const S = {
     messages: [],
     streaming: false,
@@ -63,12 +86,13 @@
   // other request is scoped to this page's session.
   const pageMatch = /^\/s\/([^/]+)\/?$/.exec(location.pathname);
   let SID = pageMatch ? decodeURIComponent(pageMatch[1]) : "";
-  let API = SID ? `/api/s/${encodeURIComponent(SID)}` : "";
-  const GLOBAL_API = /^\/api\/(sessions|session\/delete|health|media)(?:[/?]|$)/;
+  const API_ROOT = "/api/v1";
+  let API = SID ? `${API_ROOT}/s/${encodeURIComponent(SID)}` : "";
+  const GLOBAL_API = /^\/api\/v1\/(sessions|session\/delete|health|media)(?:[/?]|$)/;
   function apiUrl(url) {
     if (!API) return url;
     if (GLOBAL_API.test(url)) return url;
-    return url.startsWith("/api/") ? API + url.slice(4) : url;
+    return url.startsWith(API_ROOT + "/") ? `${API}/${url.slice(API_ROOT.length + 1)}` : url;
   }
 
   const PIB_COMMANDS = ["/new", "/resume", "/compact", "/thinking", "/model", "/add"].map(
@@ -76,59 +100,6 @@
   );
 
   const LOCAL_COMMANDS = new Set(["/compact", "/thinking", "/model"]);
-
-  // ------------------------------------------------------------ text utils
-
-  const esc = (s) =>
-    String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-
-  const stripAnsi = (s) => String(s ?? "").replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, "");
-
-  function textOf(content) {
-    if (typeof content === "string") return content;
-    if (!Array.isArray(content)) return "";
-    return content
-      .filter((b) => b && b.type === "text")
-      .map((b) => b.text || "")
-      .join("\n\n");
-  }
-
-  function imagesOf(content) {
-    if (!Array.isArray(content)) return [];
-    return content
-      .filter((b) => b && b.type === "image" && typeof b.data === "string" && /^image\//.test(b.mimeType || ""))
-      .map((b) => `data:${b.mimeType};base64,${b.data}`);
-  }
-
-  function imagesHtml(images) {
-    if (!images || !images.length) return "";
-    return images
-      .map((src) => `<img class="msg-img" src="${esc(src)}" alt="" loading="lazy">`)
-      .join("");
-  }
-
-  // Tool output is always complete; boxes scroll instead of dropping lines.
-  function outText(text) {
-    return stripAnsi(text).replace(/\r\n?/g, "\n").replace(/\s+$/, "");
-  }
-
-  // pi appends a footer naming the full-output file; the box header already shows it.
-  function stripTruncationFooter(text, details) {
-    const truncation = details && details.truncation;
-    const marker = details && (details.fullOutputPath || details.fullOutputError);
-    if (!truncation || !truncation.truncated || !marker || !text.endsWith("]")) return text;
-    const start = text.lastIndexOf("\n\n[");
-    if (start === -1 || !text.slice(start).includes(marker)) return text;
-    return text.slice(0, start).replace(/\s+$/, "");
-  }
-
-  function cleanOutput(text, details) {
-    return text ? stripTruncationFooter(outText(text), details) : "";
-  }
-
-  function oneLine(s) {
-    return String(s ?? "").replace(/\s+/g, " ").trim();
-  }
 
   // ------------------------------------------------------------ markdown + math
 
@@ -216,7 +187,7 @@
       image(token) {
         let src = token.href || "";
         if (src.startsWith("file://")) src = src.slice("file://".length);
-        if (/^\/(home|tmp)\//.test(src)) src = "/api/media?path=" + encodeURIComponent(src);
+        if (/^\/(home|tmp)\//.test(src)) src = "/api/v1/media?path=" + encodeURIComponent(src);
         const alt = esc(token.text || "");
         const title = token.title ? ` title="${esc(token.title)}"` : "";
         return `<img src="${esc(src)}" alt="${alt}"${title}>`;
@@ -327,89 +298,6 @@
   }
 
   // ------------------------------------------------------------ pi messages
-
-  function blocksFrom(content, resultFor) {
-    const blocks = [];
-    if (typeof content === "string") {
-      if (content) blocks.push({ kind: "text", text: content });
-      return blocks;
-    }
-    if (!Array.isArray(content)) return blocks;
-    for (const b of content) {
-      if (!b) continue;
-      if (b.type === "text") {
-        blocks.push({ kind: "text", text: b.text || "" });
-      } else if (b.type === "thinking") {
-        blocks.push({ kind: "thinking", text: b.thinking || "" });
-      } else if (b.type === "toolCall") {
-        const r = resultFor && resultFor.get(b.id);
-        blocks.push({
-          kind: "tool",
-          id: b.id,
-          name: b.name || "",
-          args: b.arguments || {},
-          output: r ? r.output || "" : "",
-          images: r ? r.images || [] : [],
-          details: r ? r.details : undefined,
-          isError: Boolean(r && r.isError),
-        });
-      }
-    }
-    return blocks;
-  }
-
-  function fromPiMessages(messages) {
-    const results = new Map();
-    for (const m of messages) {
-      if (m && m.role === "toolResult") {
-        results.set(m.toolCallId, {
-          output: textOf(m.content),
-          images: imagesOf(m.content),
-          details: m.details,
-          isError: m.isError,
-        });
-      }
-    }
-    const out = [];
-    for (const m of messages) {
-      if (!m) continue;
-      if (m.role === "user") {
-        out.push({ role: "user", text: textOf(m.content), images: imagesOf(m.content) });
-      } else if (m.role === "assistant") {
-        const blocks = blocksFrom(m.content, results);
-        out.push({
-          role: "assistant",
-          blocks,
-          live: false,
-          error: m.errorMessage || "",
-          stopReason: m.stopReason || "",
-        });
-      } else if (m.role === "custom") {
-        if (m.display !== false) {
-          out.push({ role: "custom", label: m.customType || "custom", text: textOf(m.content), images: imagesOf(m.content) });
-        }
-      }
-    }
-    return out;
-  }
-
-  function collectResults() {
-    const map = new Map();
-    for (const m of S.messages) {
-      if (m.role !== "assistant" || !m.blocks) continue;
-      for (const b of m.blocks) {
-        if (b.kind === "tool" && b.id) {
-          map.set(b.id, {
-            output: b.output,
-            images: b.images,
-            details: b.details,
-            isError: b.isError,
-          });
-        }
-      }
-    }
-    return map;
-  }
 
   function findTool(id) {
     for (const m of S.messages) {
@@ -1557,7 +1445,7 @@
       updateStatus();
     };
     try {
-      const data = await post("/api/send", {
+      const data = await post("/api/v1/send", {
         text,
         images: images.map(({ data, mimeType }) => ({ data, mimeType })),
       });
@@ -1646,7 +1534,7 @@
   async function stop() {
     if (!stateRunning()) return;
     try {
-      const data = await post("/api/stop");
+      const data = await post("/api/v1/stop");
       if (data.aborted === false) {
         push({ role: "note", tone: "err", text: `stop failed: ${data.error || "no answer from pi"}` });
       }
@@ -1674,7 +1562,7 @@
     // Mint in this session's folder, not the folder the server was started
     // from: a page in ~/a must keep sending /new sessions to ~/a.
     try {
-      const data = await post("/api/sessions", S.cwd ? { cwd: S.cwd } : {});
+      const data = await post("/api/v1/sessions", S.cwd ? { cwd: S.cwd } : {});
       if (!data.id) throw new Error("no session id");
       location.assign(`/s/${encodeURIComponent(data.id)}`);
     } catch (err) {
@@ -1688,7 +1576,7 @@
 
   function applyState(state) {
     if (!state) return;
-    Object.assign(S.state, state);
+    S.state = reduceSessionState(S.state, state);
     if (state.model !== undefined) S.model = state.model;
     if (state.thinkingLevel !== undefined) S.thinking = state.thinkingLevel;
     if (state.contextUsage !== undefined) S.contextUsage = state.contextUsage;
@@ -1701,26 +1589,10 @@
   // State-derived notes live outside the transcript so a hello/renderAll
   // cannot erase them, and clearing the state clears the note automatically.
   function syncStateNotes() {
-    const notes = [];
-    if (S.state.dead) {
-      const d = S.state.dead;
-      notes.push({
-        key: "dead",
-        tone: "err",
-        text:
-          d.kind === "shutdown" || d.kind === "idle" || d.kind === "deleted"
-            ? `pi stopped (${d.kind})`
-            : d.kind === "spawn_error" && d.error
-              ? `pi could not start — ${d.error}`
-              : `pi exited${d.code != null ? ` (code ${d.code})` : ""} — reopen to retry`,
-      });
-    } else if (S.state.retrying) {
-      const r = S.state.retrying;
-      notes.push({
-        key: "retry",
-        text: `retry ${r.attempt ?? "?"}/${r.maxAttempts ?? "?"} in ${Math.round((r.delayMs || 0) / 1000)}s${r.error ? ` — ${r.error}` : ""}`,
-      });
-    }
+    const notes = sessionNotes(S.state);
+    const { connection } = appStore.get();
+    const connectionN = connectionNote(connection);
+    if (connectionN) notes.push(connectionN);
     const html = notes
       .map((n) => `<div class="note${n.tone ? ` ${n.tone}` : ""}" data-note="${n.key}">${esc(n.text)}</div>`)
       .join("");
@@ -1731,12 +1603,16 @@
     notesEl.hidden = notes.length === 0;
   }
 
+  // Connection/hold changes invalidate the state notes, just like session
+  // state changes do; no caller has to remember to redraw them manually.
+  appStore.subscribe(() => syncStateNotes());
+
   async function runLocal(text) {
     input.value = "";
     grow();
     closeSlash();
     try {
-      const data = await post("/api/command", { text });
+      const data = await post("/api/v1/command", { text });
       if (data.state) applyState(data.state);
       if (data.note) push({ role: "note", text: data.note });
     } catch (err) {
@@ -1765,7 +1641,7 @@
     input.blur();
     renderPicker();
     try {
-      const data = await get(kind === "model" ? "/api/models" : "/api/thinking");
+      const data = await get(kind === "model" ? "/api/v1/models" : "/api/v1/thinking");
       if (!P.open || P.kind !== kind || gen !== pickerGen) return;
       if (kind === "model") {
         P.all = (data.models || []).map((m) => ({
@@ -1884,7 +1760,7 @@
     }
     const text = P.kind === "model" ? `/model ${item.provider}/${item.id}` : `/thinking ${item.value}`;
     try {
-      const data = await post("/api/command", { text });
+      const data = await post("/api/v1/command", { text });
       applyState(data.state);
       closePicker();
     } catch (err) {
@@ -1958,7 +1834,7 @@
     input.blur();
     renderResume();
     try {
-      const data = await get("/api/sessions");
+      const data = await get("/api/v1/sessions");
       R.all = (data.sessions || []).map((s) => ({
         ...s,
         current: s.id === SID,
@@ -2025,7 +1901,7 @@
       return;
     }
     try {
-      await post("/api/session/delete", { path: item.path });
+      await post("/api/v1/session/delete", { path: item.path });
       const ai = R.all.findIndex((s) => s.path === item.path);
       if (ai >= 0) R.all.splice(ai, 1);
       R.items.splice(R.index, 1);
@@ -2042,6 +1918,21 @@
   // ------------------------------------------------------------ event handling
 
   function onHello(d) {
+    if (d.v !== undefined && d.v !== PROTOCOL_VERSION) {
+      // A newer/older server protocol: do not guess at unknown shapes. Close
+      // the stream so the server does not keep this viewer attached (and can
+      // reap the session), and surface the mismatch as a failed connection.
+      const message = `server protocol ${d.v} (this page speaks ${PROTOCOL_VERSION})`;
+      appStore.set({ connection: hold.failed(message), hello: hold.failed(message) });
+      if (source) {
+        const old = source;
+        source = null;
+        old.close();
+      }
+      clearTimeout(retryTimer);
+      syncStateNotes();
+      return;
+    }
     if (d.missing) {
       // An empty session leaves no file; a server restart has nothing to
       // reattach. Start a fresh one instead of showing a dead page.
@@ -2056,6 +1947,10 @@
       return;
     }
     if (d.instance) S.instance = d.instance;
+    appStore.set({
+      connection: hold.ready({ instance: d.instance || null }),
+      hello: hold.ready({ cwd: d.cwd || "", home: d.home || "", instance: d.instance || null }),
+    });
     S.cwd = d.cwd || "";
     S.home = d.home || "";
     // Older servers only send a boolean dead flag; keep one compatibility
@@ -2201,7 +2096,7 @@
     const msg = currentLive() || [...S.messages].reverse().find((m) => m.role === "assistant");
     if (!msg) return;
     const kept = (msg.blocks || []).map((b) => ({ open: b.open === true }));
-    msg.blocks = blocksFrom(message.content || [], collectResults());
+    msg.blocks = blocksFrom(message.content || [], collectResults(S.messages));
     msg.blocks.forEach((b, i) => {
       if (kept[i]?.open) b.open = true;
     });
@@ -2248,6 +2143,12 @@
   }
 
   function handle(rec) {
+    if (rec.v !== undefined && rec.v !== PROTOCOL_VERSION) {
+      // Let a mismatched hello reach onHello() so the page can explain why it
+      // refuses to guess at the shape; ignore all other unknown events.
+      if (rec.type === "hello") return onHello(rec);
+      return;
+    }
     switch (rec.type) {
       case "hello":
         return onHello(rec);
@@ -2582,8 +2483,10 @@
       source = null;
       old.close();
     }
+    appStore.set({ connection: hold.loading() });
+    syncStateNotes();
     const es = new EventSource(
-      apiUrl("/api/events"),
+      apiUrl("/api/v1/events"),
     );
     source = es;
     es.onmessage = (event) => {
@@ -2600,6 +2503,8 @@
       if (es !== source) return;
       source = null;
       es.close();
+      appStore.set({ connection: hold.failed("connection lost — retrying") });
+      syncStateNotes();
       clearTimeout(retryTimer);
       retryTimer = setTimeout(connect, retry);
       retry = Math.min(retry * 2, 15000);
@@ -2624,10 +2529,10 @@
   async function boot() {
     if (!SID) {
       try {
-        const data = await post("/api/sessions", {});
+        const data = await post("/api/v1/sessions", {});
         if (!data.id) throw new Error("no session id");
         SID = data.id;
-        API = `/api/s/${encodeURIComponent(SID)}`;
+        API = `${API_ROOT}/s/${encodeURIComponent(SID)}`;
         history.replaceState(null, "", `/s/${encodeURIComponent(SID)}${location.hash}`);
       } catch (err) {
         push({ role: "note", tone: "err", text: `could not start a session: ${err.message || err}` });
@@ -2796,4 +2701,3 @@
   grow();
   updateStatus();
   input.focus();
-})();

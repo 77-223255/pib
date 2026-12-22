@@ -1,5 +1,8 @@
 # pib
 
+> [!NOTE]
+> This project is no longer maintained. The local setup has moved to [Pi Roam](https://pi.dev/roam).
+
 A quiet web interface for [pi](https://pi.dev).
 
 Markdown, LaTeX, tools, images. No sidebar, no settings, no extra panels.

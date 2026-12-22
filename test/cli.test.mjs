@@ -95,7 +95,7 @@ test("cli open/status/doctor/reload/stop drive a supervised server", async (t) =
   assert.equal(st.lease.state, "live");
   assert.equal(typeof st.lease.supervisor, "number");
   assert.equal(st.health.port, actualPort);
-  assert.equal(st.health.index.version, 1);
+  assert.equal(st.health.index.version, 2);
   assert.equal(st.health.eventLoop.thresholdMs >= 1, true);
 
   const doc = run(["doctor", "--json"], { env, timeout: 15000 });

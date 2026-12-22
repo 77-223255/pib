@@ -4,6 +4,10 @@
 import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
+import { promisify } from "node:util";
+import { brotliCompress, constants as zlibConstants, gzip } from "node:zlib";
+const brotliAsync = promisify(brotliCompress);
+const gzipAsync = promisify(gzip);
 import { homedir } from "node:os";
 import path from "node:path";
 
@@ -29,11 +33,54 @@ const MIME = {
 
 const MEDIA_EXTS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp"]);
 const IMMUTABLE = "public, max-age=31536000, immutable";
+const COMPRESSIBLE = /^(text\/|application\/(json|manifest\+json|javascript)|image\/svg\+xml)/;
+const HTML_CSP =
+  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; " +
+  "font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
+
+// Accept-Encoding negotiator: honours q-values, `*`, and q=0 refusals; ties go
+// to Brotli over gzip.
+function pickEncoding(req) {
+  const raw = String(req.headers["accept-encoding"] || "").toLowerCase();
+  if (!raw.trim()) return "";
+  const explicit = new Map();
+  let wildcard = null;
+  for (const part of raw.split(",")) {
+    const [token, ...params] = part.split(";").map((v) => v.trim());
+    if (!token) continue;
+    let q = 1;
+    for (const param of params) {
+      const m = /^q\s*=\s*(0(?:\.\d+)?|1(?:\.0+)?)$/.exec(param);
+      if (m) q = Number(m[1]);
+    }
+    if (token === "*") wildcard = q;
+    else explicit.set(token, q);
+  }
+  const qOf = (name) => (explicit.has(name) ? explicit.get(name) : wildcard ?? 0);
+  const candidates = [
+    ["br", qOf("br")],
+    ["gzip", qOf("gzip")],
+  ].sort((a, b) => b[1] - a[1] || (a[0] === "br" ? -1 : 1));
+  return candidates[0][1] > 0 ? candidates[0][0] : "";
+}
+
+function matchesIfNoneMatch(header, etag) {
+  if (!header) return false;
+  const strip = (tag) => String(tag).trim().replace(/^W\//, "");
+  const target = strip(etag);
+  return String(header)
+    .split(",")
+    .some((tag) => {
+      const t = tag.trim();
+      return t === "*" || strip(t) === target;
+    });
+}
 
 export function createStatic({ publicDir, theme, home = homedir(), mediaRoots } = {}) {
   const dir = path.resolve(publicDir);
   const roots = (mediaRoots || [home, "/tmp"]).map((root) => path.resolve(root));
   const assetVersions = new Map();
+  const compressCache = new Map();
 
   // A URL that changes with the content can be cached forever: the browser then
   // paints from cache on a reload — /new and /resume both reload — instead of
@@ -100,22 +147,57 @@ html{background:${t.bg};color:${t.fg};color-scheme:${t.mode}}`;
     // Only a URL the page itself asked for by version is immutable.
     const fixed = !dynamic && version && version === assetVersion(rel);
 
-    const etag = `"${createHash("sha1").update(body).digest("base64url").slice(0, 16)}"`;
-    if (req.headers["if-none-match"] === etag) {
-      res.writeHead(304, { etag, "cache-control": fixed ? IMMUTABLE : "no-cache" });
+    const rawEtag = `"${createHash("sha1").update(body).digest("base64url").slice(0, 16)}"`;
+    const type = MIME[path.extname(file)] || "application/octet-stream";
+    const compressible = COMPRESSIBLE.test(type) && body.length >= 1024;
+    const chosen = compressible ? pickEncoding(req) : "";
+    let payload = body;
+    let encoding = "";
+    let etag = rawEtag;
+    if (chosen) {
+      encoding = chosen;
+      const cacheKey = `${rel}|${rawEtag}|${chosen}`;
+      let cached = compressCache.get(cacheKey);
+      if (!cached) {
+        cached = (async () => {
+          const compressed =
+            chosen === "br"
+              ? await brotliAsync(body, { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 5 } })
+              : await gzipAsync(body, { level: 6 });
+          return { body: compressed, etag: rawEtag.replace(/"$/, `-${chosen}"`) };
+        })();
+        if (compressCache.size > 200) compressCache.clear();
+        compressCache.set(cacheKey, cached);
+        cached.catch(() => compressCache.delete(cacheKey));
+      }
+      try {
+        const variant = await cached;
+        payload = variant.body;
+        etag = variant.etag;
+      } catch {
+        payload = body;
+        encoding = "";
+        etag = rawEtag;
+      }
+    }
+    const baseHeaders = {
+      "content-type": type,
+      "cache-control": fixed ? IMMUTABLE : "no-cache",
+      etag,
+      ...(compressible ? { vary: "Accept-Encoding" } : {}),
+      ...(encoding ? { "content-encoding": encoding } : {}),
+      ...(dynamic ? { "content-security-policy": HTML_CSP } : {}),
+    };
+    if (matchesIfNoneMatch(req.headers["if-none-match"], etag)) {
+      res.writeHead(304, baseHeaders);
       res.end();
       return true;
     }
 
-    const type = MIME[path.extname(file)] || "application/octet-stream";
     // The page names each asset by its content, so a versioned URL never
     // changes and the browser's own cache holds it. No second cache here.
-    res.writeHead(200, {
-      "content-type": type,
-      "cache-control": fixed ? IMMUTABLE : "no-cache",
-      etag,
-    });
-    res.end(body);
+    res.writeHead(200, { ...baseHeaders, "content-length": payload.length });
+    res.end(req.method === "HEAD" ? undefined : payload);
     return true;
   }
 

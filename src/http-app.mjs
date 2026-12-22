@@ -16,9 +16,15 @@ export function createHttpApp({
   isShuttingDown = () => false,
   onShutdown = () => {},
   stallWatch = { stats: () => ({}) },
-  version = "0.3.0",
+  version = "0.4.0",
 } = {}) {
   async function route(req, res) {
+    // Baseline hardening headers for every response (static and JSON alike).
+    res.setHeader("x-content-type-options", "nosniff");
+    res.setHeader("referrer-policy", "no-referrer");
+    res.setHeader("x-frame-options", "DENY");
+    res.setHeader("cross-origin-resource-policy", "same-origin");
+    res.setHeader("permissions-policy", "camera=(), microphone=(), geolocation=()");
     const url = parseUrl(req.url);
     if (!url) return json(res, 400, { ok: false, error: "bad request url" });
     if (!security.hostAllowed(req)) return json(res, 403, { ok: false, error: "host not allowed" });
@@ -89,6 +95,18 @@ export function createHttpApp({
     if (pathname === "/api/sessions") {
       if (req.method === "GET") return pool.handleSessions(req, res);
       if (req.method === "POST") return pool.handleMint(req, res);
+    }
+
+    if (req.method === "GET" && pathname === "/api/search") {
+      if (security.isCrossSite(req)) return json(res, 403, { ok: false, error: "cross-site request" });
+      const q = url.searchParams.get("q") || "";
+      const limit = Number(url.searchParams.get("limit") || 30);
+      try {
+        const results = await store.search(q, { limit: Number.isFinite(limit) ? limit : 30 });
+        return json(res, 200, { v: PROTOCOL_VERSION, ok: true, query: q, results });
+      } catch (e) {
+        return json(res, 500, { ok: false, error: String(e.message || e) });
+      }
     }
 
     if (req.method === "POST" && pathname === "/api/session/delete") {

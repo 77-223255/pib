@@ -2,6 +2,7 @@
 import { spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { request as httpRequest } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -190,4 +191,20 @@ export function writeSessionFile(sessionsDir, { id, cwd, title, content = "" }) 
   if (content) lines.push(JSON.stringify({ type: "message", message: { role: "assistant", content: [{ type: "text", text: content }] } }));
   writeFileSync(file, lines.join("\n") + "\n");
   return file;
+}
+
+/** Raw HTTP request (no automatic decompression) for header/encoding tests. */
+export function browserRequest(port, pathname, { method = "GET", headers = {} } = {}) {
+  return new Promise((resolve, reject) => {
+    const req = httpRequest(
+      { host: "127.0.0.1", port, path: pathname, method, headers },
+      (res) => {
+        const chunks = [];
+        res.on("data", (c) => chunks.push(c));
+        res.on("end", () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
+      },
+    );
+    req.on("error", reject);
+    req.end();
+  });
 }

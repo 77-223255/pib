@@ -20,7 +20,7 @@ test("server exposes v1 protocol, SSE stream, commands and indexed sessions", as
   assert.equal(health.data.instance, "tok-int");
   assert.equal(health.data.protocol, undefined);
   assert.equal(typeof health.data.port, "number");
-  assert.equal(health.data.index.version, 1);
+  assert.equal(health.data.index.version, 2);
   assert.equal(typeof health.data.eventLoop.stalls, "number");
 
   // Legacy alias still answers for an old cached page.

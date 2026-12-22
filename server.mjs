@@ -102,7 +102,7 @@ const { route } = createHttpApp({
   isShuttingDown: () => shuttingDown,
   onShutdown: (code) => shutdown(code),
   stallWatch,
-  version: "0.3.0",
+  version: "0.4.0",
 });
 
 const server = createServer((req, res) => {

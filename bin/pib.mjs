@@ -25,7 +25,7 @@ const SUPERVISOR = path.join(ROOT, "src", "supervisor.mjs");
 const env = process.env;
 const argvAll = process.argv.slice(2);
 const command = argvAll[0] || "open";
-const cfg = loadConfig({ argv: argvAll, env });
+const cfg = loadConfig({ argv: command === "search" ? [] : argvAll, env });
 const CACHE = defaultCacheDir(env);
 const paths = pathsFor(env);
 const RECORD = paths.leaseFile;
@@ -46,6 +46,7 @@ function usage() {
        pib status [--json]  running state, lease and health as JSON or lines
        pib doctor [--json]  dependencies, config, lease, server and session index
        pib config [check] [--json]  show layered config values and sources
+       pib search <query> [--limit n] [--json]   search indexed session messages (stored as JSONL; index derived)
        pib index rebuild    rebuild the derived SQLite session index from JSONL`);
 }
 if (command === "--help" || command === "-h" || command === "help") {
@@ -61,6 +62,7 @@ if (command === "reload") {
 if (command === "status") process.exit(await status());
 if (command === "doctor") process.exit(await doctor());
 if (command === "config") process.exit(config());
+if (command === "search") process.exit(await search());
 if (command === "index" && argvAll[1] === "rebuild") process.exit(await indexRebuild());
 if (command === "index") {
   console.error("usage: pib index rebuild");
@@ -419,6 +421,88 @@ function config() {
     console.log(formatConfig(cfg));
   }
   return cfg.problems.length ? 1 : 0;
+}
+
+function parseSearchArgs() {
+  const args = argvAll.slice(1);
+  let limit = 30;
+  let json = false;
+  const terms = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === "--json") {
+      json = true;
+    } else if (arg === "--limit") {
+      const n = Number(args[++i]);
+      if (!Number.isInteger(n) || n < 1 || n > 100) return { error: "--limit must be an integer 1-100", code: 2 };
+      limit = n;
+    } else if (arg === "--") {
+      terms.push(...args.slice(i + 1));
+      break;
+    } else if (arg.startsWith("--")) {
+      return { error: `unknown search option: ${arg}`, code: 2 };
+    } else {
+      terms.push(arg);
+    }
+  }
+  const query = terms.join(" ").replace(/\s+/g, " ").trim();
+  if (!query) return { error: "usage: pib search <query> [--limit n] [--json]", code: 2 };
+  return { query, limit, json };
+}
+
+async function localSearch(query, limit) {
+  const store = createSessionStore({ sessionDir: sessionDirOf(env), dbPath: INDEX, log: () => {} });
+  try {
+    return await store.search(query, { limit });
+  } finally {
+    store.close();
+  }
+}
+
+async function search() {
+  const options = parseSearchArgs();
+  if (options.error) {
+    console.error(`pib: ${options.error}`);
+    return options.code;
+  }
+  const { query, limit, json } = options;
+  let results = null;
+  const lease = readLease(RECORD);
+  const health = lease ? await probe(lease) : null;
+  if (health && !health.shuttingDown) {
+    try {
+      const res = await fetch(`${lease.url}/api/v1/search?q=${encodeURIComponent(query)}&limit=${limit}`, {
+        signal: AbortSignal.timeout(10000),
+      });
+      const body = await res.json();
+      if (!res.ok || !body.ok) throw new Error(body.error || res.statusText);
+      results = body.results || [];
+    } catch (e) {
+      console.error(`pib: search via running server failed (${String(e.message || e)}); trying local index`);
+    }
+  }
+  if (results === null) {
+    try {
+      results = await localSearch(query, limit);
+    } catch (e) {
+      console.error(`pib: search failed: ${String(e.message || e)}`);
+      return 1;
+    }
+  }
+  if (json) {
+    console.log(JSON.stringify({ v: 1, query, results }, null, 2));
+    return 0;
+  }
+  if (!results.length) {
+    console.log(`pib: no matches for "${query}"`);
+    return 0;
+  }
+  for (const hit of results) {
+    console.log(`${hit.title}  [${hit.id}]`);
+    if (hit.cwd) console.log(`  ${hit.cwd}`);
+    for (const match of hit.matches || []) console.log(`  ${match.role}: ${match.snippet}`);
+  }
+  return 0;
 }
 
 async function indexRebuild() {
